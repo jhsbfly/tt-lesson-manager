@@ -395,8 +395,7 @@ export async function removeStudentByCoach(studentId) {
   if (!isCoach()) return;
   const existing = state.students.find((s) => s.id === studentId);
   if (!existing) return;
-  if (!confirm(`[${existing.name}] 수강생을 목록에서 삭제할까요?
-(기존 월간 달력 레슨 기록은 그대로 보존됩니다.)`)) return;
+  if (!confirm(`[${existing.name}] 수강생을 목록에서 삭제할까요?\n(기존 월간 달력 레슨 기록은 그대로 보존됩니다.)`)) return;
   await deleteStudentDoc(state.currentCoachId, studentId);
   toast(`${existing.name}님이 삭제되었습니다`, "info");
 }
@@ -656,8 +655,7 @@ export async function createBooking({ slotTime, times, studentId, studentName, m
 export async function cancelOwnBooking(slotTime) {
   const b = state.bookings[slotTime];
   if (!b || !isMyBooking(b)) return;
-  if (!confirm(`${b.startTime} 예약을 단순 취소(삭제)할까요?
-(결석 기록을 달력에 남기려면 '결석 신청'을 이용해 주세요.)`)) return;
+  if (!confirm(`${b.startTime} 예약을 단순 취소(삭제)할까요?\n(결석 기록을 달력에 남기려면 '결석 신청'을 이용해 주세요.)`)) return;
   await mutateDayBookings(state.currentLessonId, state.selectedDate, (map) => {
     delete map[slotTime];
     return map;
@@ -1017,11 +1015,8 @@ export async function copyTodayNotice() {
     }
   }
   const shareUrl = `${window.location.origin}${window.location.pathname}?lesson=${encodeURIComponent(state.currentLessonId)}&role=student`;
-  lines.push(`
-실시간 확인·예약:
-${shareUrl}`);
-  toast((await copyText(lines.join("
-"))) ? "카톡 현황 문구 복사 완료!" : "복사 실패", "success");
+  lines.push(`\n실시간 확인·예약:\n${shareUrl}`);
+  toast((await copyText(lines.join("\n"))) ? "카톡 현황 문구 복사 완료!" : "복사 실패", "success");
 }
 
 export async function copyMonthlyNotice(scopedLogs) {
@@ -1053,8 +1048,7 @@ export async function copyMonthlyNotice(scopedLogs) {
       if (v.cxl > 0) extra.push(`결강 ${v.cxl}`);
       lines.push(`• ${name}: 완료 ${v.count}회 (${v.times}타임)${extra.length ? ` · ${extra.join(", ")}` : ""}`);
     });
-  toast((await copyText(lines.join("
-"))) ? "월간 요약 복사 완료!" : "복사 실패", "success");
+  toast((await copyText(lines.join("\n"))) ? "월간 요약 복사 완료!" : "복사 실패", "success");
 }
 
 export function downloadMonthlyCsv(scopedLogs) {
@@ -1087,7 +1081,6 @@ export function downloadMonthlyCsv(scopedLogs) {
         .join(",")
     );
   }
-  downloadFile("﻿" + rows.join("
-"), `탁구레슨_${lesson?.title || "기록"}_${state.selectedMonth}.csv`, "text/csv;charset=utf-8");
+  downloadFile("\uFEFF" + rows.join("\r\n"), `탁구레슨_${lesson?.title || "기록"}_${state.selectedMonth}.csv`, "text/csv;charset=utf-8");
   toast("월간 CSV 다운로드 완료", "success");
 }

@@ -86,7 +86,7 @@ export const isBlockCancelLog = (l) =>
 
 export function csvCell(v) {
   let s = String(v ?? "");
-  if (/^[=+\-@	]/.test(s)) s = "'" + s;
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return `"${s.replace(/"/g, '""')}"`;
 }
 
