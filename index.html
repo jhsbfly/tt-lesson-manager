@@ -36,10 +36,6 @@
               <span>내 레슨 · 타이머 · 수강생 관리</span>
             </button>
           </div>
-          <button class="admin-entry-btn" id="pickAdminBtn" type="button">
-            <span>🛡️ 최고 관리자 로그인 / 설정</span>
-            <span class="admin-entry-arrow">→</span>
-          </button>
         </div>
 
         <div class="seg-tabs" id="authModeTabs">
@@ -129,6 +125,13 @@
         </form>
 
         <div class="field-hint" id="authFooterHint" style="text-align:center;"></div>
+
+        <div class="auth-admin-footer">
+          <button class="admin-entry-btn" id="pickAdminBtn" type="button">
+            <span>🛡️ 최고 관리자 로그인 / 설정</span>
+            <span class="admin-entry-arrow">→</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -153,6 +156,12 @@
         <div class="topbar-right">
           <span class="user-chip" id="userChip">홍길동</span>
           <button class="btn btn-sm" id="soundToggleBtn" type="button">🔔 알림음</button>
+          <select class="select alarm-dur-select" id="alarmDurationSelect" title="종료 알림음 울림 시간">
+            <option value="0">1회</option>
+            <option value="10">10초</option>
+            <option value="20">20초</option>
+            <option value="30">30초</option>
+          </select>
           <button class="btn btn-sm btn-amber" id="soundTestBtn" type="button" title="무음 모드에서도 미디어 볼륨으로 알림음 확인">🔊 테스트</button>
           <button class="btn btn-sm" id="openSettingsBtn" type="button">⚙️ 공유·설정</button>
           <button class="btn btn-sm btn-rose" id="logoutBtn" type="button">로그아웃</button>
@@ -403,7 +412,7 @@
       <div class="flash-icon" id="flashIcon">🔔</div>
       <h2 class="flash-title" id="flashTitle">레슨 시간이 종료되었습니다!</h2>
       <p class="flash-sub" id="flashSub"></p>
-      <button class="btn btn-primary btn-block" id="flashDismissBtn" type="button">확인 (알림 닫기)</button>
+      <button class="btn btn-primary btn-block" id="flashDismissBtn" type="button">확인 (알림음 끄기)</button>
     </div>
   </div>
 

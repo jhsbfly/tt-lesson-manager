@@ -120,11 +120,25 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .role-card.active { border-color: var(--teal); background: #f0fdfa; }
 .role-card.active.inst { border-color: var(--indigo); background: var(--indigo-soft); }
 
+.auth-admin-footer {
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
 .admin-entry-btn {
-  margin-top: 6px; width: 100%; height: 38px; padding: 0 12px; border-radius: 11px;
+  width: 100%; height: 38px; padding: 0 12px; border-radius: 11px;
   border: 1.5px solid var(--border-strong); background: var(--surface-soft);
   color: var(--text-muted); font-size: 13px; font-weight: 800;
   display: flex; align-items: center; justify-content: space-between;
+}
+.alarm-dur-select {
+  height: 34px !important;
+  width: auto !important;
+  min-width: 68px;
+  padding: 0 8px !important;
+  font-size: 12.5px !important;
+  font-weight: 800;
+  border-radius: 9px !important;
 }
 .admin-entry-btn:hover { border-color: var(--admin); color: var(--admin-text); background: #fff1f2; }
 .admin-entry-btn.active { border-color: var(--admin); background: var(--admin-soft); color: var(--admin-text); }

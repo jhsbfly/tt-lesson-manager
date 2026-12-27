@@ -72,6 +72,9 @@ export function renderHeaderAndLessonBar() {
     : `${state.currentUser.name} ${coach ? "강사" : "님"}`;
   document.getElementById("soundToggleBtn").textContent = state.soundOn ? "🔔 알림음" : "🔕 무음";
   document.getElementById("soundToggleBtn").classList.toggle("hidden", admin);
+  const durSel = document.getElementById("alarmDurationSelect");
+  durSel.classList.toggle("hidden", admin);
+  durSel.value = String(state.alarmDurationSec ?? 10);
   document.getElementById("soundTestBtn").classList.toggle("hidden", admin);
 
   // Toggle Admin vs Regular workspace
@@ -251,11 +254,14 @@ export function updateLiveClockAndTimer() {
     if (remSec <= 0 && !t.isPaused) {
       if (state.lastAlertEndTs !== Number(t.endTs)) {
         state.lastAlertEndTs = Number(t.endTs);
-        playChime("break", state.soundOn);
+        const durSec = Number(state.alarmDurationSec ?? 10);
+        playChime("break", state.soundOn, durSec);
         showVisualFlashAlert({
           kind: "break",
           title: "휴식 시간이 종료되었습니다!",
-          subtitle: "다음 수강생 레슨을 시작해 주세요.",
+          subtitle: durSec > 0
+            ? `알림음이 ${durSec}초간 계속 울립니다. 확인을 누르면 즉시 멈춥니다.`
+            : "다음 수강생 레슨을 시작해 주세요.",
         });
         if (isCoach()) {
           resetTimerToIdle();
@@ -284,11 +290,12 @@ export function updateLiveClockAndTimer() {
   bar.style.width = `${pct}%`;
   if (remSec <= 0 && !t.isPaused && state.lastAlertEndTs !== Number(t.endTs)) {
     state.lastAlertEndTs = Number(t.endTs);
-    playChime("lesson", state.soundOn);
+    const durSec = Number(state.alarmDurationSec ?? 10);
+    playChime("lesson", state.soundOn, durSec);
     showVisualFlashAlert({
       kind: "lesson",
       title: "레슨 시간이 종료되었습니다!",
-      subtitle: `${t.studentName || "수강생"}님 (${t.times || 1}타임) · [완료 · 기록]을 눌러 달력에 저장하세요.`,
+      subtitle: `${t.studentName || "수강생"}님 (${t.times || 1}타임)${durSec > 0 ? ` · 알림음이 ${durSec}초간 계속 울립니다.` : ""} 확인을 누르면 즉시 멈춥니다.`,
     });
   }
 

@@ -60,6 +60,13 @@ export const state = {
   selectedMonth: localMonthStr(),
   calSelectedDate: localDateStr(),
   soundOn: true,
+  alarmDurationSec: (() => {
+    try {
+      const saved = localStorage.getItem("ttm_v4_alarm_sec");
+      if (saved !== null && [0, 10, 20, 30].includes(Number(saved))) return Number(saved);
+    } catch (_) {}
+    return 10;
+  })(),
 
   // Global directory & workspace data
   superAdmin: null, // { id: "superadmin", name, pinHash, createdAt }

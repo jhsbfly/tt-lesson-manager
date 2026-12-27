@@ -1050,9 +1050,20 @@ export function openSettingsModal() {
           <div class="field-hint">PIN 변경이 필요한 경우 담당 강사님께 요청해 주세요.</div>
         </div>
       `}
+      <hr class="section-sep" />
+      <div class="field">
+        <label for="stAlarmDurSel">🔔 종료 알림음 울림 시간 (이 기기 저장)</label>
+        <select class="select" id="stAlarmDurSel">
+          <option value="0" ${Number(state.alarmDurationSec) === 0 ? "selected" : ""}>1회만 울림 (기본)</option>
+          <option value="10" ${Number(state.alarmDurationSec) === 10 ? "selected" : ""}>10초간 계속 울림</option>
+          <option value="20" ${Number(state.alarmDurationSec) === 20 ? "selected" : ""}>20초간 계속 울림</option>
+          <option value="30" ${Number(state.alarmDurationSec) === 30 ? "selected" : ""}>30초간 계속 울림</option>
+        </select>
+        <span class="field-hint">알림음이 울리는 중 <strong>확인 (알림음 끄기)</strong> 또는 <strong>완료 · 기록</strong>을 누르면 즉시 멈춥니다.</span>
+      </div>
       <div class="detail-box">
         <strong>🔊 무음/진동 모드 알림 팁</strong>
-        <span class="field-hint">• 이 앱은 미디어 채널(HTML5 오디오)로 알림음을 재생하므로 스마트폰이 무음/진동이어도 <strong>미디어 음량</strong>만 켜 두면 소리가 울립니다.<br />• 타이머가 진행되는 동안 화면 꺼짐 방지(Wake Lock)와 종료 시 화면 깜빡임·진동이 자동 작동합니다.</span>
+        <span class="field-hint">• 이 앱은 미디어 채널(HTML5 오디오)로 알림음을 재생하므로 스마트폰이 무음/진동이어도 <strong>미디어 음량</strong>만 켜 두면 소리가 울립니다.<br />• 타이머 진행 중 화면 꺼짐 방지(Wake Lock)와 종료 시 화면 깜빡임·진동이 자동 작동합니다.</span>
       </div>
       <div class="field-hint">동기화 모드: <strong>${state.mode === "cloud" ? `Firebase 실시간 (${esc(state.appId)})` : "로컬 테스트 모드"}</strong></div>
     `,
@@ -1060,6 +1071,14 @@ export function openSettingsModal() {
   );
 
   document.getElementById("stCloseBtn").onclick = closeModal;
+  document.getElementById("stAlarmDurSel")?.addEventListener("change", (e) => {
+    const val = Number(e.target.value);
+    state.alarmDurationSec = [0, 10, 20, 30].includes(val) ? val : 10;
+    try { localStorage.setItem("ttm_v4_alarm_sec", String(state.alarmDurationSec)); } catch (_) {}
+    const topSel = document.getElementById("alarmDurationSelect");
+    if (topSel) topSel.value = String(state.alarmDurationSec);
+    toast(state.alarmDurationSec > 0 ? `종료 알림음 ${state.alarmDurationSec}초 반복으로 설정됨` : "종료 알림음 1회 울림으로 설정됨", "success");
+  });
   document.getElementById("stCopyStudUrl").onclick = async () => {
     toast((await copyText(studentUrl)) ? "수강생 공유 링크 복사 완료!" : "복사 실패", "success");
   };

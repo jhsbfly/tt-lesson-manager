@@ -24,6 +24,8 @@ import {
   localDateStr,
   pad,
   sha256,
+  hideVisualFlashAlert,
+  stopAlarm,
   syncScreenWakeLock,
   toast,
   toHM,
@@ -101,6 +103,7 @@ export function switchTab(tab) {
 export function logoutUser() {
   saveSessionLocal(null);
   clearWorkspaceSubs();
+  hideVisualFlashAlert();
   syncScreenWakeLock(false);
   state.currentUser = null;
   state.currentCoachId = "";
@@ -593,6 +596,7 @@ async function saveTimer(timerObj) {
 export async function startLessonTimer({ studentId = "", studentName, times, booking = null, dateStr = null }) {
   if (!isCoach() || state.busy || !state.currentLessonId) return;
   if (isDayCancelled() && !confirm("이 날짜는 전체 결강(휴강) 상태입니다. 그래도 레슨을 시작할까요?")) return;
+  hideVisualFlashAlert();
   unlockAudio();
 
   const curTimer = getCurrentTimer();
@@ -666,6 +670,7 @@ export async function togglePauseTimer() {
 export async function extendActiveTimer(min = 5) {
   const t = getCurrentTimer();
   if (!isCoach() || t.status === "idle") return;
+  hideVisualFlashAlert();
   const addSec = min * 60;
   const next = t.isPaused
     ? {
@@ -706,6 +711,7 @@ export async function startManualBreakTimer(min, label) {
 export async function finishLessonTimer() {
   const t = getCurrentTimer();
   if (!isCoach() || t.status !== "lesson" || state.busy) return;
+  hideVisualFlashAlert();
   state.busy = true;
   try {
     const now = Date.now();
@@ -755,6 +761,7 @@ export async function finishLessonTimer() {
 export async function cancelActiveTimerAndRestore() {
   const t = getCurrentTimer();
   if (!isCoach() || t.status !== "lesson") return;
+  hideVisualFlashAlert();
   if (!confirm("진행 중인 타이머를 취소하고 예약을 대기 상태로 복구할까요? (완료 기록은 남지 않습니다)")) return;
   if (t.bookingStartTime) {
     await mutateDayBookings(state.currentLessonId, t.bookingDate || localDateStr(), (map) => {
@@ -772,6 +779,7 @@ export async function cancelActiveTimerAndRestore() {
 
 export async function resetTimerToIdle() {
   if (!isCoach() || !state.currentLessonId) return;
+  stopAlarm();
   await saveTimer({ ...DEFAULT_TIMER });
   syncScreenWakeLock(false);
 }

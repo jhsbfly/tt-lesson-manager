@@ -2,8 +2,11 @@ import { getCurrentLesson, isCoach, isSuperAdmin, state } from "./state.js";
 import {
   addDays,
   hideVisualFlashAlert,
+  isAlarmRinging,
   localDateStr,
+  onAlarmStateChange,
   playChime,
+  stopAlarm,
   toast,
   unlockAudio,
 } from "./utils.js";
@@ -97,16 +100,53 @@ function renderAll() {
 }
 
 function bindGlobalEvents() {
+  const syncTestBtnState = (ringing) => {
+    const btn = document.getElementById("soundTestBtn");
+    if (!btn) return;
+    if (ringing) {
+      btn.textContent = "⏹ 끄기";
+      btn.className = "btn btn-sm btn-rose";
+    } else {
+      btn.textContent = "🔊 테스트";
+      btn.className = "btn btn-sm btn-amber";
+    }
+  };
+  onAlarmStateChange(syncTestBtnState);
+
   document.getElementById("soundToggleBtn").onclick = () => {
     state.soundOn = !state.soundOn;
     if (state.soundOn) unlockAudio();
+    else stopAlarm();
     renderHeaderAndLessonBar();
   };
 
+  document.getElementById("alarmDurationSelect").onchange = (e) => {
+    const val = Number(e.target.value);
+    state.alarmDurationSec = [0, 10, 20, 30].includes(val) ? val : 10;
+    try { localStorage.setItem("ttm_v4_alarm_sec", String(state.alarmDurationSec)); } catch (_) {}
+    toast(
+      state.alarmDurationSec > 0
+        ? `종료 알림음이 ${state.alarmDurationSec}초간 계속 울리도록 설정되었습니다.`
+        : "종료 알림음이 1회만 울리도록 설정되었습니다.",
+      "success"
+    );
+  };
+
   document.getElementById("soundTestBtn").onclick = () => {
+    if (isAlarmRinging()) {
+      stopAlarm();
+      toast("알림음을 정지했습니다.", "info");
+      return;
+    }
     unlockAudio();
-    playChime("lesson", true);
-    toast("🔊 알림음 테스트! 무음 모드에서는 미디어 음량(음표)을 올려 두세요.", "success");
+    const dur = Number(state.alarmDurationSec ?? 10);
+    playChime("lesson", true, dur);
+    toast(
+      dur > 0
+        ? `🔊 ${dur}초간 알림음 테스트 중 (⏹ 끄기를 누르면 즉시 정지)`
+        : "🔊 알림음 1회 테스트! 무음 모드에서는 미디어 음량(음표)을 올려 두세요.",
+      "success"
+    );
   };
 
   document.getElementById("flashDismissBtn").onclick = hideVisualFlashAlert;

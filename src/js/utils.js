@@ -142,11 +142,35 @@ export function buildHourOptionsHtml(selectedHour, from = 6, to = 24) {
 }
 
 /* =========================================================================
- * Mobile Mute-Safe Audio (<audio> WAV + AudioSession), Vibration, Flash & Wake Lock
+ * Mobile Mute-Safe Audio (<audio> WAV Loop + AudioSession), Vibration, Flash & Wake Lock
+ * Supports 1회(0) / 10초 / 20초 / 30초 continuous alarm with instant stop.
  * ========================================================================= */
 let audioCtx = null;
 let sharedAudioEl = null;
 const wavUrlCache = {};
+
+let alarmStopTimeout = null;
+let alarmVibrateInterval = null;
+let alarmFallbackInterval = null;
+let alarmActive = false;
+const alarmStateListeners = new Set();
+
+function notifyAlarmState() {
+  for (const cb of alarmStateListeners) {
+    try {
+      cb(alarmActive);
+    } catch (_) {}
+  }
+}
+
+export function isAlarmRinging() {
+  return alarmActive;
+}
+
+export function onAlarmStateChange(cb) {
+  if (typeof cb === "function") alarmStateListeners.add(cb);
+  return () => alarmStateListeners.delete(cb);
+}
 
 function writeAscii(view, offset, str) {
   for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
@@ -170,7 +194,8 @@ function buildChimeWavUrl(kind) {
           { freq: 1046.5, start: 0.66, dur: 0.65, amp: 0.85 },
         ];
 
-  const totalSec = kind === "silent" ? 0.05 : kind === "break" ? 0.85 : 1.4;
+  // Include ~0.5s clean pause at the tail so looping sounds rhythmic and clear
+  const totalSec = kind === "silent" ? 0.05 : kind === "break" ? 1.35 : 1.9;
   const numSamples = Math.floor(sampleRate * totalSec);
   const buffer = new ArrayBuffer(44 + numSamples * 2);
   const view = new DataView(buffer);
@@ -180,8 +205,8 @@ function buildChimeWavUrl(kind) {
   writeAscii(view, 8, "WAVE");
   writeAscii(view, 12, "fmt ");
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // Mono
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
@@ -215,7 +240,6 @@ function buildChimeWavUrl(kind) {
 function ensureAudioSession() {
   try {
     if ("audioSession" in navigator && navigator.audioSession) {
-      // Forces media channel on iOS 16.4+ Safari (plays even when mute switch is ON if media volume > 0)
       navigator.audioSession.type = "playback";
     }
   } catch (_) {}
@@ -240,6 +264,7 @@ export function unlockAudio() {
   try {
     const el = getAudioElement();
     if (!el.src) {
+      el.loop = false;
       el.src = buildChimeWavUrl("silent");
       const p = el.play();
       if (p && typeof p.catch === "function") p.catch(() => {});
@@ -278,22 +303,81 @@ export function triggerVibration(kind = "lesson") {
   } catch (_) {}
 }
 
-export function playChime(kind = "lesson", enabled = true) {
+export function stopAlarm() {
+  if (alarmStopTimeout) {
+    clearTimeout(alarmStopTimeout);
+    alarmStopTimeout = null;
+  }
+  if (alarmVibrateInterval) {
+    clearInterval(alarmVibrateInterval);
+    alarmVibrateInterval = null;
+  }
+  if (alarmFallbackInterval) {
+    clearInterval(alarmFallbackInterval);
+    alarmFallbackInterval = null;
+  }
+  try {
+    if (sharedAudioEl) {
+      sharedAudioEl.loop = false;
+      sharedAudioEl.pause();
+      sharedAudioEl.currentTime = 0;
+    }
+  } catch (_) {}
+  try {
+    if ("vibrate" in navigator) navigator.vibrate(0);
+  } catch (_) {}
+
+  if (alarmActive) {
+    alarmActive = false;
+    notifyAlarmState();
+  }
+}
+
+export function playChime(kind = "lesson", enabled = true, durationSec = 0) {
+  stopAlarm();
+  const dur = Math.max(0, Number(durationSec) || 0);
+  const continuous = dur > 0;
+
   triggerVibration(kind);
+  if (continuous) {
+    alarmActive = true;
+    notifyAlarmState();
+    alarmVibrateInterval = setInterval(() => triggerVibration(kind), 2100);
+    alarmStopTimeout = setTimeout(() => stopAlarm(), dur * 1000);
+  }
+
   if (!enabled) return;
   ensureAudioSession();
+
+  const startFallback = () => {
+    playWebAudioFallback(kind);
+    if (continuous && !alarmFallbackInterval) {
+      alarmFallbackInterval = setInterval(
+        () => playWebAudioFallback(kind),
+        kind === "break" ? 1350 : 1900
+      );
+    }
+  };
+
   try {
     const el = getAudioElement();
     el.pause();
+    el.loop = continuous;
     el.src = buildChimeWavUrl(kind);
     el.currentTime = 0;
     el.volume = 1.0;
+    el.onended = () => {
+      if (!continuous && alarmActive) {
+        alarmActive = false;
+        notifyAlarmState();
+      }
+    };
     const p = el.play();
     if (p && typeof p.catch === "function") {
-      p.catch(() => playWebAudioFallback(kind));
+      p.catch(() => startFallback());
     }
   } catch (_) {
-    playWebAudioFallback(kind);
+    startFallback();
   }
 }
 
@@ -309,6 +393,7 @@ export function showVisualFlashAlert({ kind = "lesson", title, subtitle }) {
 }
 
 export function hideVisualFlashAlert() {
+  stopAlarm();
   document.getElementById("flashOverlay")?.classList.add("hidden");
 }
 
