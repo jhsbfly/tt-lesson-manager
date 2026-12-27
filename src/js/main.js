@@ -1,0 +1,173 @@
+import { getCurrentLesson, isCoach, state } from "./state.js";
+import { addDays, localDateStr, unlockAudio } from "./utils.js";
+import { initStorage, setRenderCallback, subscribeDay } from "./storage.js";
+import {
+  copyLastWeekSchedule,
+  copyTodayNotice,
+  logoutUser,
+  selectLesson,
+  setActionsRenderCallback,
+  switchTab,
+} from "./actions.js";
+import { bindAuthEvents, renderAuthView } from "./ui/authView.js";
+import {
+  bindScheduleEvents,
+  renderBanners,
+  renderHeaderAndLessonBar,
+  renderLiveActions,
+  renderScheduleGrid,
+  renderSideHero,
+  updateLiveClockAndTimer,
+} from "./ui/scheduleView.js";
+import { bindCalendarEvents, renderCalendarView } from "./ui/calendarView.js";
+import { bindStudentsEvents, renderStudentsView } from "./ui/studentsView.js";
+import {
+  closeModal,
+  openCancelManageModal,
+  openLessonFormModal,
+  openSettingsModal,
+} from "./ui/modals.js";
+
+function renderSyncStatus() {
+  const apply = (el) => {
+    if (!el) return;
+    if (state.syncStatus === "live") {
+      el.className = "pill pill-live";
+      el.innerHTML = `<span class="dot dot-pulse"></span>실시간 연결`;
+    } else if (state.syncStatus === "error") {
+      el.className = "pill pill-err";
+      el.innerHTML = `<span class="dot"></span>연결 오류`;
+    } else {
+      el.className = "pill pill-local";
+      el.innerHTML = `<span class="dot"></span>로컬 테스트`;
+    }
+  };
+  apply(document.getElementById("authSyncBadge"));
+  apply(document.getElementById("syncBadge"));
+
+  const banner = document.getElementById("modeNoticeBanner");
+  if (!banner) return;
+  if (state.syncStatus === "error" && state.syncError) {
+    banner.className = "notice-banner error";
+    banner.textContent = state.syncError;
+    banner.classList.remove("hidden");
+  } else if (state.mode === "local") {
+    banner.className = "notice-banner";
+    banner.innerHTML = `<span><strong>로컬 테스트 모드</strong> — 현재 브라우저 내에서만 저장됩니다. <code>.env</code> 또는 Vercel 환경변수에 <code>EXPO_PUBLIC_FIREBASE_*</code> 값을 설정하면 실시간 클라우드 동기화로 자동 전환됩니다.</span>`;
+    banner.classList.remove("hidden");
+  } else {
+    banner.classList.add("hidden");
+  }
+}
+
+function renderAll() {
+  renderSyncStatus();
+  const loggedIn = Boolean(state.currentUser);
+  document.getElementById("authShell").classList.toggle("hidden", loggedIn);
+  document.getElementById("appShell").classList.toggle("hidden", !loggedIn);
+
+  if (!loggedIn) {
+    renderAuthView();
+    return;
+  }
+
+  renderHeaderAndLessonBar();
+  renderBanners();
+  renderLiveActions();
+  updateLiveClockAndTimer();
+  renderSideHero();
+
+  if (state.activeTab === "schedule") renderScheduleGrid();
+  else if (state.activeTab === "calendar") renderCalendarView();
+  else if (state.activeTab === "students" && isCoach()) renderStudentsView();
+}
+
+function bindGlobalEvents() {
+  // Header & lesson bar
+  document.getElementById("soundToggleBtn").onclick = () => {
+    state.soundOn = !state.soundOn;
+    if (state.soundOn) unlockAudio();
+    renderHeaderAndLessonBar();
+  };
+  document.getElementById("openSettingsBtn").onclick = openSettingsModal;
+  document.getElementById("logoutBtn").onclick = () => {
+    if (confirm("로그아웃할까요?")) logoutUser();
+  };
+
+  document.getElementById("activeLessonSelect").onchange = (e) => {
+    selectLesson(e.target.value);
+  };
+  document.getElementById("addLessonBtn").onclick = () => openLessonFormModal(null);
+  document.getElementById("manageLessonBtn").onclick = () => {
+    const cur = getCurrentLesson();
+    if (cur) openLessonFormModal(cur);
+  };
+
+  // Tabs
+  document.getElementById("tabScheduleBtn").onclick = () => switchTab("schedule");
+  document.getElementById("tabCalendarBtn").onclick = () => switchTab("calendar");
+  document.getElementById("tabStudentsBtn").onclick = () => switchTab("students");
+
+  // Date navigation
+  document.getElementById("prevDayBtn").onclick = () => {
+    state.selectedDate = addDays(state.selectedDate, -1);
+    subscribeDay(state.currentLessonId, state.selectedDate);
+  };
+  document.getElementById("nextDayBtn").onclick = () => {
+    state.selectedDate = addDays(state.selectedDate, 1);
+    subscribeDay(state.currentLessonId, state.selectedDate);
+  };
+  document.getElementById("todayBtn").onclick = () => {
+    state.selectedDate = localDateStr();
+    subscribeDay(state.currentLessonId, state.selectedDate);
+  };
+  document.getElementById("datePicker").onchange = (e) => {
+    if (e.target.value) {
+      state.selectedDate = e.target.value;
+      subscribeDay(state.currentLessonId, state.selectedDate);
+    }
+  };
+  document.getElementById("dayCancelBtn").onclick = openCancelManageModal;
+  document.getElementById("copyLastWeekBtn").onclick = copyLastWeekSchedule;
+  document.getElementById("copyTodayNoticeBtn").onclick = copyTodayNotice;
+
+  // Modal close
+  document.getElementById("modalCloseBtn").onclick = closeModal;
+  document.getElementById("modalBackdrop").onclick = (e) => {
+    if (e.target.id === "modalBackdrop") closeModal();
+  };
+
+  // Tab visibility refresh
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.currentUser) {
+      updateLiveClockAndTimer();
+      renderSideHero();
+      if (state.activeTab === "schedule") renderScheduleGrid();
+    }
+  });
+}
+
+function startTickLoop() {
+  setInterval(() => {
+    if (!state.currentUser) return;
+    updateLiveClockAndTimer();
+    const now = new Date();
+    const mk = `${localDateStr(now)}_${now.getHours()}:${now.getMinutes()}`;
+    if (mk !== state.lastMinKey) {
+      state.lastMinKey = mk;
+      renderSideHero();
+      if (state.activeTab === "schedule") renderScheduleGrid();
+    }
+  }, 1000);
+}
+
+// Bootstrap
+setRenderCallback(renderAll);
+setActionsRenderCallback(renderAll);
+bindAuthEvents();
+bindGlobalEvents();
+bindScheduleEvents();
+bindCalendarEvents();
+bindStudentsEvents();
+startTickLoop();
+initStorage();
