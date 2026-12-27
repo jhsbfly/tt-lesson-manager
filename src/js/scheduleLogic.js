@@ -55,7 +55,6 @@ export function swapTwoBookings(map, timeA, timeB, markFirstLate = false) {
   delete map[second.startTime];
 
   if (s1 + dur1 === s2) {
-    // Adjacent block swap preserves 15-min & 30-min lengths
     const newSecondStart = toHM(s1);
     const newFirstStart = toHM(s1 + dur2);
     map[newSecondStart] = { ...second, startTime: newSecondStart };
@@ -82,12 +81,6 @@ export function swapTwoBookings(map, timeA, timeB, markFirstLate = false) {
   return map;
 }
 
-/**
- * Option A Delay Engine:
- * - Default break is 0 min (4 exact 15-min slots per hour)
- * - Delay only propagates when a lesson is extended (+5 min), runs over, or manual break is started
- * - Empty 15-min slots naturally absorb accumulated delay
- */
 export function computeDelayInfo(bookingsMap, timer, dateStr) {
   const todayStr = localDateStr();
   const isToday = dateStr === todayStr;

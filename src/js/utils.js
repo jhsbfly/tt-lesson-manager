@@ -9,20 +9,6 @@ export const esc = (s) =>
     "'": "&#39;",
   }[m]));
 
-export const cleanCode = (v) =>
-  String(v || "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, "")
-    .slice(0, 16);
-
-export const genLessonCode = () => {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let out = "TT-";
-  for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
-  return out;
-};
-
 export const localDateStr = (d = new Date()) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
@@ -91,7 +77,7 @@ export function csvCell(v) {
 }
 
 export async function sha256(str) {
-  const text = `tt-multi-v3:${String(str)}`;
+  const text = `tt-multi-v4:${String(str)}`;
   if (window.crypto && window.crypto.subtle) {
     const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
     return Array.from(new Uint8Array(buf))
@@ -144,31 +130,136 @@ export function toast(msg, type = "info") {
   el.className = `toast ${type}`;
   el.textContent = msg;
   wrap.appendChild(el);
-  setTimeout(() => el.remove(), 2900);
+  setTimeout(() => el.remove(), 3000);
 }
 
+export function buildHourOptionsHtml(selectedHour, from = 6, to = 24) {
+  const opts = [];
+  for (let h = from; h <= to; h++) {
+    opts.push(`<option value="${h}" ${Number(selectedHour) === h ? "selected" : ""}>${pad(h)}:00</option>`);
+  }
+  return opts.join("");
+}
+
+/* =========================================================================
+ * Mobile Mute-Safe Audio (<audio> WAV + AudioSession), Vibration, Flash & Wake Lock
+ * ========================================================================= */
 let audioCtx = null;
+let sharedAudioEl = null;
+const wavUrlCache = {};
+
+function writeAscii(view, offset, str) {
+  for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+}
+
+function buildChimeWavUrl(kind) {
+  if (wavUrlCache[kind]) return wavUrlCache[kind];
+  const sampleRate = 22050;
+  const notes =
+    kind === "silent"
+      ? [{ freq: 440, start: 0, dur: 0.04, amp: 0.0 }]
+      : kind === "break"
+      ? [
+          { freq: 659.25, start: 0.0, dur: 0.32, amp: 0.72 },
+          { freq: 880.0, start: 0.24, dur: 0.52, amp: 0.78 },
+        ]
+      : [
+          { freq: 523.25, start: 0.0, dur: 0.28, amp: 0.75 },
+          { freq: 659.25, start: 0.22, dur: 0.28, amp: 0.78 },
+          { freq: 783.99, start: 0.44, dur: 0.28, amp: 0.82 },
+          { freq: 1046.5, start: 0.66, dur: 0.65, amp: 0.85 },
+        ];
+
+  const totalSec = kind === "silent" ? 0.05 : kind === "break" ? 0.85 : 1.4;
+  const numSamples = Math.floor(sampleRate * totalSec);
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+
+  writeAscii(view, 0, "RIFF");
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeAscii(view, 8, "WAVE");
+  writeAscii(view, 12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(view, 36, "data");
+  view.setUint32(40, numSamples * 2, true);
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    let sum = 0;
+    for (const n of notes) {
+      if (t >= n.start && t <= n.start + n.dur) {
+        const localT = t - n.start;
+        const attack = Math.min(1, localT / 0.015);
+        const decay = Math.exp(-3.2 * (localT / n.dur));
+        const wave =
+          Math.sin(2 * Math.PI * n.freq * localT) * 0.75 +
+          Math.sin(2 * Math.PI * n.freq * 2 * localT) * 0.25;
+        sum += wave * n.amp * attack * decay;
+      }
+    }
+    const clamped = Math.max(-0.98, Math.min(0.98, sum));
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+  }
+
+  const url = URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+  wavUrlCache[kind] = url;
+  return url;
+}
+
+function ensureAudioSession() {
+  try {
+    if ("audioSession" in navigator && navigator.audioSession) {
+      // Forces media channel on iOS 16.4+ Safari (plays even when mute switch is ON if media volume > 0)
+      navigator.audioSession.type = "playback";
+    }
+  } catch (_) {}
+}
+
+function getAudioElement() {
+  if (!sharedAudioEl) {
+    sharedAudioEl = document.createElement("audio");
+    sharedAudioEl.setAttribute("playsinline", "");
+    sharedAudioEl.preload = "auto";
+    sharedAudioEl.volume = 1.0;
+  }
+  return sharedAudioEl;
+}
+
 export function unlockAudio() {
+  ensureAudioSession();
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") audioCtx.resume();
   } catch (_) {}
+  try {
+    const el = getAudioElement();
+    if (!el.src) {
+      el.src = buildChimeWavUrl("silent");
+      const p = el.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }
+  } catch (_) {}
 }
 
-export function playChime(kind = "lesson", enabled = true) {
-  if (!enabled) return;
+function playWebAudioFallback(kind) {
   try {
-    unlockAudio();
-    if (!audioCtx) return;
-    const notes = kind === "break" ? [659.25, 880] : [523.25, 659.25, 783.99];
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const notes = kind === "break" ? [659.25, 880] : [523.25, 659.25, 783.99, 1046.5];
     const t0 = audioCtx.currentTime;
     notes.forEach((freq, i) => {
       const osc = audioCtx.createOscillator();
       const g = audioCtx.createGain();
-      osc.type = "sine";
+      osc.type = "triangle";
       osc.frequency.value = freq;
       g.gain.setValueAtTime(0.001, t0 + i * 0.22);
-      g.gain.exponentialRampToValueAtTime(0.22, t0 + i * 0.22 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.35, t0 + i * 0.22 + 0.02);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + i * 0.22 + 0.45);
       osc.connect(g);
       g.connect(audioCtx.destination);
@@ -178,10 +269,76 @@ export function playChime(kind = "lesson", enabled = true) {
   } catch (_) {}
 }
 
-export function buildHourOptionsHtml(selectedHour, from = 6, to = 24) {
-  const opts = [];
-  for (let h = from; h <= to; h++) {
-    opts.push(`<option value="${h}" ${Number(selectedHour) === h ? "selected" : ""}>${pad(h)}:00</option>`);
+export function triggerVibration(kind = "lesson") {
+  try {
+    if ("vibrate" in navigator) {
+      const pattern = kind === "break" ? [220, 120, 220] : [280, 110, 280, 110, 480];
+      navigator.vibrate(pattern);
+    }
+  } catch (_) {}
+}
+
+export function playChime(kind = "lesson", enabled = true) {
+  triggerVibration(kind);
+  if (!enabled) return;
+  ensureAudioSession();
+  try {
+    const el = getAudioElement();
+    el.pause();
+    el.src = buildChimeWavUrl(kind);
+    el.currentTime = 0;
+    el.volume = 1.0;
+    const p = el.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => playWebAudioFallback(kind));
+    }
+  } catch (_) {
+    playWebAudioFallback(kind);
   }
-  return opts.join("");
+}
+
+export function showVisualFlashAlert({ kind = "lesson", title, subtitle }) {
+  const overlay = document.getElementById("flashOverlay");
+  if (!overlay) return;
+  overlay.classList.toggle("is-break", kind === "break");
+  document.getElementById("flashIcon").textContent = kind === "break" ? "☕" : "🔔";
+  document.getElementById("flashTitle").textContent =
+    title || (kind === "break" ? "휴식 시간이 종료되었습니다!" : "레슨 시간이 종료되었습니다!");
+  document.getElementById("flashSub").textContent = subtitle || "";
+  overlay.classList.remove("hidden");
+}
+
+export function hideVisualFlashAlert() {
+  document.getElementById("flashOverlay")?.classList.add("hidden");
+}
+
+/* ===================== Screen Wake Lock ===================== */
+let wakeLockSentinel = null;
+
+function updateWakeLockBadge() {
+  const el = document.getElementById("wakeLockBadge");
+  if (el) el.classList.toggle("hidden", !wakeLockSentinel);
+}
+
+export async function syncScreenWakeLock(shouldKeepAwake) {
+  if (!("wakeLock" in navigator) || !navigator.wakeLock) return;
+  try {
+    if (shouldKeepAwake && !document.hidden) {
+      if (!wakeLockSentinel) {
+        wakeLockSentinel = await navigator.wakeLock.request("screen");
+        wakeLockSentinel.addEventListener("release", () => {
+          wakeLockSentinel = null;
+          updateWakeLockBadge();
+        });
+        updateWakeLockBadge();
+      }
+    } else if (!shouldKeepAwake && wakeLockSentinel) {
+      await wakeLockSentinel.release();
+      wakeLockSentinel = null;
+      updateWakeLockBadge();
+    }
+  } catch (_) {
+    wakeLockSentinel = null;
+    updateWakeLockBadge();
+  }
 }

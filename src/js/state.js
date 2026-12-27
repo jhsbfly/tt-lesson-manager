@@ -33,30 +33,40 @@ export const state = {
   urlLessonId: params.get("lesson") || "",
   urlCoachId: params.get("coach") || "",
 
-  // Auth screen UI state
-  authRole: params.get("role") === "instructor" ? "instructor" : "student",
+  // Auth UI state
+  authRole:
+    params.get("role") === "instructor"
+      ? "instructor"
+      : params.get("role") === "admin"
+      ? "superadmin"
+      : "student",
   authMode: "login", // login | signup
+  authSelectedCoachId: params.get("coach") || "",
   authSelectedLessonId: params.get("lesson") || "",
 
   // Logged-in session
-  // Coach:   { role: "instructor", id, coachId, name, clubName, pinHash }
-  // Student: { role: "student", id, coachId, name, pinHash, phone, level, lessonIds }
+  // Super Admin: { role: "superadmin", id: "superadmin", name, pinHash }
+  // Coach:       { role: "instructor", id, coachId, name, clubName, pinHash }
+  // Student:     { role: "student", id, coachId, name, pinHash, phone, level, lessonIds }
   currentUser: null,
 
   // Active workspace context
   currentCoachId: "",
   currentLessonId: params.get("lesson") || "",
-  activeTab: "schedule", // schedule | calendar | students
+  activeTab: "schedule", // schedule | students | calendar
+  studentsScope: "current", // current (현재 레슨 수강생) | all (내 전체 수강생)
   calView: "grid", // grid | stats
   selectedDate: localDateStr(),
   selectedMonth: localMonthStr(),
   calSelectedDate: localDateStr(),
   soundOn: true,
 
-  // Global & workspace data
+  // Global directory & workspace data
+  superAdmin: null, // { id: "superadmin", name, pinHash, createdAt }
   coaches: [],
-  lessons: [], // all active lessons in directory
+  lessons: [], // active lessons across all coaches
   students: [], // students of currentCoachId
+  adminStudentCounts: {}, // { [coachId]: count } loaded in superadmin view
   bookings: {}, // bookings of currentLessonId on selectedDate
   dayStatus: null, // full-day cancel object or null
   monthLogs: [], // logs of currentLessonId in selectedMonth
@@ -67,6 +77,7 @@ export const state = {
   busy: false,
 };
 
+export const isSuperAdmin = () => state.currentUser?.role === "superadmin";
 export const isCoach = () => state.currentUser?.role === "instructor";
 
 export const getCurrentCoach = () =>
@@ -88,7 +99,6 @@ export const getCoachLessons = (coachId = state.currentCoachId) =>
 export const getVisibleLessonsForCurrentUser = () => {
   const coachLessons = getCoachLessons(state.currentCoachId);
   if (isCoach()) return coachLessons;
-  // Student can see lessons of their coach (assigned lessons first)
   const myIds = new Set(state.currentUser?.lessonIds || []);
   return [...coachLessons].sort((a, b) => {
     const aIn = myIds.has(a.id) ? 0 : 1;
@@ -96,6 +106,9 @@ export const getVisibleLessonsForCurrentUser = () => {
     return aIn - bIn || (a.startHour ?? 18) - (b.startHour ?? 18);
   });
 };
+
+export const getStudentsForCurrentLesson = () =>
+  (state.students || []).filter((s) => (s.lessonIds || []).includes(state.currentLessonId));
 
 export const isDayCancelled = () => state.dayStatus?.type === "cancelled";
 

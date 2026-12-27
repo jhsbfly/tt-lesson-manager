@@ -1,13 +1,28 @@
 import {
   getCurrentLesson,
   getCurrentTimer,
+  getStudentsForCurrentLesson,
   getVisibleLessonsForCurrentUser,
   isCoach,
   isDayCancelled,
   isMyBooking,
+  isSuperAdmin,
   state,
 } from "../state.js";
-import { esc, fmtClock, fmtCountdown, fmtHMS, getDayKo, localDateStr, pad, playChime, toast, toMin } from "../utils.js";
+import {
+  esc,
+  fmtClock,
+  fmtCountdown,
+  fmtHMS,
+  getDayKo,
+  localDateStr,
+  pad,
+  playChime,
+  showVisualFlashAlert,
+  syncScreenWakeLock,
+  toast,
+  toMin,
+} from "../utils.js";
 import { buildCoverage, computeDelayInfo, findFirstEmptySlot, getNextBooked } from "../scheduleLogic.js";
 import {
   cancelActiveTimerAndRestore,
@@ -32,23 +47,38 @@ import {
 } from "./modals.js";
 
 export function renderHeaderAndLessonBar() {
+  const admin = isSuperAdmin();
   const coach = isCoach();
   const lesson = getCurrentLesson();
 
-  document.getElementById("topbar").className = `topbar ${coach ? "role-inst" : "role-stud"}`;
-  document.getElementById("brandIcon").className = `brand-icon ${coach ? "inst" : "stud"}`;
-  document.getElementById("brandIcon").textContent = coach ? "🎓" : "🏓";
-  document.getElementById("headerTitle").textContent = lesson?.title || "탁구 레슨 라이브";
+  document.getElementById("topbar").className = `topbar ${admin ? "role-admin" : coach ? "role-inst" : "role-stud"}`;
+  document.getElementById("brandIcon").className = `brand-icon ${admin ? "admin" : coach ? "inst" : "stud"}`;
+  document.getElementById("brandIcon").textContent = admin ? "🛡️" : coach ? "🎓" : "🏓";
+  document.getElementById("headerTitle").textContent = admin
+    ? "탁구 레슨 라이브 · 최고 관리자"
+    : lesson?.title || "탁구 레슨 라이브";
 
   const rb = document.getElementById("headerRoleBadge");
-  rb.className = `pill ${coach ? "pill-inst" : "pill-stud"}`;
-  rb.textContent = coach ? "강사 화면" : "수강생 화면";
+  rb.className = `pill ${admin ? "pill-admin" : coach ? "pill-inst" : "pill-stud"}`;
+  rb.textContent = admin ? "최고 관리자" : coach ? "강사 화면" : "수강생 화면";
 
-  const clubText = [lesson?.clubName, lesson?.coachName ? `${lesson.coachName} 강사` : ""].filter(Boolean).join(" · ");
+  const clubText = admin
+    ? `전체 강사 ${state.coaches.length}명`
+    : [lesson?.clubName, lesson?.coachName ? `${lesson.coachName} 강사` : ""].filter(Boolean).join(" · ");
   document.getElementById("headerClubBadge").textContent = clubText || "레슨실";
 
-  document.getElementById("userChip").textContent = `${state.currentUser.name} ${coach ? "강사" : "님"}`;
+  document.getElementById("userChip").textContent = admin
+    ? `${state.currentUser.name} 관리자`
+    : `${state.currentUser.name} ${coach ? "강사" : "님"}`;
   document.getElementById("soundToggleBtn").textContent = state.soundOn ? "🔔 알림음" : "🔕 무음";
+  document.getElementById("soundToggleBtn").classList.toggle("hidden", admin);
+  document.getElementById("soundTestBtn").classList.toggle("hidden", admin);
+
+  // Toggle Admin vs Regular workspace
+  document.getElementById("adminSection").classList.toggle("hidden", !admin);
+  document.getElementById("regularWorkspace").classList.toggle("hidden", admin);
+  document.getElementById("lessonBar").classList.toggle("hidden", admin);
+  if (admin) return;
 
   // Lesson Switcher Bar
   const visibleLessons = getVisibleLessonsForCurrentUser();
@@ -61,28 +91,31 @@ export function renderHeaderAndLessonBar() {
     })
     .join("");
   document.getElementById("lessonBarLabel").textContent = coach ? `내 레슨 (${visibleLessons.length})` : "참여 레슨";
-  document.getElementById("activeLessonCodeBadge").textContent = lesson?.code || "-";
   document.getElementById("coachLessonBarActions").classList.toggle("hidden", !coach);
+
+  // Live counts for prominent badges
+  const curLessonStudCount = getStudentsForCurrentLesson().length;
+  const bookedWaitingCount = Object.values(state.bookings || {}).filter((b) => b && b.status === "booked").length;
+  document.getElementById("quickStudentsCount").textContent = `${curLessonStudCount}`;
+  document.getElementById("tabScheduleBadge").textContent = `대기 ${bookedWaitingCount}`;
+  document.getElementById("tabStudentsBadge").textContent = `${curLessonStudCount}명`;
 
   // Navigation Tabs
   const mainTabs = document.getElementById("mainTabs");
   mainTabs.classList.toggle("cols-3", coach);
   const tSch = document.getElementById("tabScheduleBtn");
-  const tCal = document.getElementById("tabCalendarBtn");
   const tStd = document.getElementById("tabStudentsBtn");
+  const tCal = document.getElementById("tabCalendarBtn");
 
-  tSch.textContent = coach ? "📅 오늘 시간표" : "📅 실시간 시간표 · 예약";
-  tCal.textContent = coach ? "🗓️ 월간 달력" : "🗓️ 내 월간 달력";
   tStd.classList.toggle("hidden", !coach);
-
   tSch.className = `mtab ${state.activeTab === "schedule" ? (coach ? "active-inst" : "active-stud") : ""}`;
+  tStd.className = `mtab mtab-students ${coach ? "" : "hidden"} ${state.activeTab === "students" ? "active-emerald" : ""}`;
   tCal.className = `mtab ${state.activeTab === "calendar" ? (coach ? "active-inst" : "active-stud") : ""}`;
-  tStd.className = `mtab ${coach ? "" : "hidden"} ${state.activeTab === "students" ? "active-inst" : ""}`;
 
   document.getElementById("heroSection").classList.toggle("hidden", state.activeTab === "students");
   document.getElementById("scheduleSection").classList.toggle("hidden", state.activeTab !== "schedule");
-  document.getElementById("calendarSection").classList.toggle("hidden", state.activeTab !== "calendar");
   document.getElementById("studentsSection").classList.toggle("hidden", !coach || state.activeTab !== "students");
+  document.getElementById("calendarSection").classList.toggle("hidden", state.activeTab !== "calendar");
 
   document.getElementById("copyLastWeekBtn").classList.toggle("hidden", !coach);
   document.getElementById("dayCancelBtn").classList.toggle("hidden", !coach);
@@ -92,8 +125,14 @@ export function renderHeaderAndLessonBar() {
 }
 
 export function renderBanners() {
-  // Day Cancel Banner
   const cxlEl = document.getElementById("dayCancelBanner");
+  const delEl = document.getElementById("delayBroadcastBanner");
+  if (isSuperAdmin()) {
+    cxlEl.classList.add("hidden");
+    delEl.classList.add("hidden");
+    return;
+  }
+
   if (!isDayCancelled()) {
     cxlEl.classList.add("hidden");
   } else {
@@ -110,8 +149,6 @@ export function renderBanners() {
     });
   }
 
-  // Delay Broadcast Banner
-  const delEl = document.getElementById("delayBroadcastBanner");
   const lesson = getCurrentLesson();
   const timer = getCurrentTimer();
   const isTodayView = state.selectedDate === localDateStr();
@@ -172,7 +209,7 @@ export function renderLiveActions() {
 }
 
 export function updateLiveClockAndTimer() {
-  if (!state.currentUser) return;
+  if (!state.currentUser || isSuperAdmin()) return;
   document.getElementById("liveClock").textContent = `현재 ${fmtHMS(new Date())}`;
 
   const card = document.getElementById("liveCard");
@@ -182,6 +219,9 @@ export function updateLiveClockAndTimer() {
   const meta = document.getElementById("liveMeta");
   const bar = document.getElementById("liveProgress");
   const t = getCurrentTimer();
+
+  const shouldWake = (t.status === "lesson" || t.status === "break") && !t.isPaused;
+  syncScreenWakeLock(shouldWake);
 
   card.classList.remove("state-break", "state-over");
 
@@ -212,7 +252,11 @@ export function updateLiveClockAndTimer() {
       if (state.lastAlertEndTs !== Number(t.endTs)) {
         state.lastAlertEndTs = Number(t.endTs);
         playChime("break", state.soundOn);
-        toast("휴식 시간이 종료되었습니다!", "info");
+        showVisualFlashAlert({
+          kind: "break",
+          title: "휴식 시간이 종료되었습니다!",
+          subtitle: "다음 수강생 레슨을 시작해 주세요.",
+        });
         if (isCoach()) {
           resetTimerToIdle();
           return;
@@ -241,7 +285,11 @@ export function updateLiveClockAndTimer() {
   if (remSec <= 0 && !t.isPaused && state.lastAlertEndTs !== Number(t.endTs)) {
     state.lastAlertEndTs = Number(t.endTs);
     playChime("lesson", state.soundOn);
-    toast("레슨 시간이 종료되었습니다!", "success");
+    showVisualFlashAlert({
+      kind: "lesson",
+      title: "레슨 시간이 종료되었습니다!",
+      subtitle: `${t.studentName || "수강생"}님 (${t.times || 1}타임) · [완료 · 기록]을 눌러 달력에 저장하세요.`,
+    });
   }
 
   if (remSec <= 0 && !t.isPaused) {
@@ -264,7 +312,7 @@ export function updateLiveClockAndTimer() {
 }
 
 export function renderSideHero() {
-  if (!state.currentUser) return;
+  if (!state.currentUser || isSuperAdmin()) return;
   const box = document.getElementById("sideHeroCard");
   const todayStr = localDateStr();
   const isViewingToday = state.selectedDate === todayStr;
@@ -425,7 +473,7 @@ export function renderSideHero() {
 }
 
 export function renderScheduleGrid() {
-  if (!state.currentUser) return;
+  if (!state.currentUser || isSuperAdmin()) return;
   const lesson = getCurrentLesson();
   document.getElementById("datePicker").value = state.selectedDate;
   const sh = Math.max(6, Math.min(22, Number(lesson?.startHour ?? 18)));
@@ -463,7 +511,7 @@ export function renderScheduleGrid() {
       if (!entry) {
         cards.push(`
           <div class="slot-box slot-empty ${dayCxl ? "is-day-cancelled" : ""}" data-sact="${dayCxl ? "cancelled_empty" : "book"}" data-slot="${k}">
-            <div class="slot-time tabular"><span>${k}</span><span style="font-size:10px; color:#94a3b8;">15분</span></div>
+            <div class="slot-time tabular"><span>${k}</span><span style="font-size:10.5px; color:#94a3b8;">15분</span></div>
             <div class="slot-cta">${dayCxl ? "🚫 결강일(예약불가)" : coach ? "+ 등록 / 결강막기" : "+ 예약 신청"}</div>
           </div>
         `);

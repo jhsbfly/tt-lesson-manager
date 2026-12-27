@@ -14,7 +14,7 @@ import {
   runTransaction,
 } from "firebase/firestore";
 import { firebaseConfig } from "../../firebaseconfig.js";
-import { state, DEFAULT_TIMER, getCoachLessons } from "./state.js";
+import { state, DEFAULT_TIMER, getCoachLessons, isSuperAdmin } from "./state.js";
 import { toast } from "./utils.js";
 
 let db = null;
@@ -22,6 +22,7 @@ let auth = null;
 let bc = null;
 let onRender = () => {};
 
+let unsubAdmin = null;
 let unsubCoaches = null;
 let unsubLessons = null;
 let unsubStudents = null;
@@ -44,6 +45,7 @@ function isFirebaseConfigured(cfg) {
 const baseCol = (...segs) => collection(db, "artifacts", state.appId, "public", "data", ...segs);
 const baseDoc = (...segs) => doc(db, "artifacts", state.appId, "public", "data", ...segs);
 
+const adminDoc = () => baseDoc("system", "admin");
 const coachesCol = () => baseCol("coaches");
 const coachDoc = (coachId) => baseDoc("coaches", coachId);
 const studentsCol = (coachId) => baseCol("coaches", coachId, "students");
@@ -56,12 +58,13 @@ const logsCol = (lessonId) => baseCol("lessons", lessonId, "logs");
 const logDoc = (lessonId, logId) => baseDoc("lessons", lessonId, "logs", logId);
 
 /* ===================== LocalStorage Keys ===================== */
-const K_COACHES = "ttm_v3_coaches";
-const K_LESSONS = "ttm_v3_lessons";
-const K_SESSION = "ttm_v3_session";
-const kStudents = (coachId) => `ttm_v3_students_${coachId}`;
-const kDay = (lessonId, dateStr) => `ttm_v3_day_${lessonId}_${dateStr}`;
-const kLogs = (lessonId) => `ttm_v3_logs_${lessonId}`;
+const K_ADMIN = "ttm_v4_admin";
+const K_COACHES = "ttm_v4_coaches";
+const K_LESSONS = "ttm_v4_lessons";
+const K_SESSION = "ttm_v4_session";
+const kStudents = (coachId) => `ttm_v4_students_${coachId}`;
+const kDay = (lessonId, dateStr) => `ttm_v4_day_${lessonId}_${dateStr}`;
+const kLogs = (lessonId) => `ttm_v4_logs_${lessonId}`;
 
 export const lsGet = (k, fb) => {
   try {
@@ -102,10 +105,11 @@ function setupLocalSync() {
     try { bc.close(); } catch (_) {}
   }
   if ("BroadcastChannel" in window) {
-    bc = new BroadcastChannel("ttm_v3_sync");
+    bc = new BroadcastChannel("ttm_v4_sync");
     bc.onmessage = (e) => {
       if (state.mode !== "local") return;
       const k = e.data?.kind;
+      if (k === "admin") loadLocalAdmin();
       if (k === "coaches") loadLocalCoaches();
       if (k === "lessons") loadLocalLessons();
       if (k === "students" && e.data.coachId === state.currentCoachId) loadLocalStudents();
@@ -115,7 +119,8 @@ function setupLocalSync() {
   }
   window.addEventListener("storage", (e) => {
     if (state.mode !== "local" || !e.key) return;
-    if (e.key === K_COACHES) loadLocalCoaches();
+    if (e.key === K_ADMIN) loadLocalAdmin();
+    else if (e.key === K_COACHES) loadLocalCoaches();
     else if (e.key === K_LESSONS) loadLocalLessons();
     else if (state.currentCoachId && e.key === kStudents(state.currentCoachId)) loadLocalStudents();
     else if (state.currentLessonId && e.key === kDay(state.currentLessonId, state.selectedDate)) loadLocalDay();
@@ -123,14 +128,23 @@ function setupLocalSync() {
   });
 }
 
+function loadLocalAdmin() {
+  state.superAdmin = lsGet(K_ADMIN, null);
+  tryRestoreSession();
+  onRender();
+}
+
 function loadLocalCoaches() {
   state.coaches = lsGet(K_COACHES, []).sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"));
+  syncAuthPickersAfterDirectoryLoad();
   tryRestoreSession();
+  if (isSuperAdmin()) refreshAdminStudentCounts();
   onRender();
 }
 
 function loadLocalLessons() {
   state.lessons = lsGet(K_LESSONS, []).filter((l) => l && l.isActive !== false);
+  syncAuthPickersAfterDirectoryLoad();
   syncLessonSelectionAfterDirectoryLoad();
   onRender();
 }
@@ -175,10 +189,21 @@ export function clearWorkspaceSubs() {
 }
 
 export function subscribeDirectory() {
+  if (unsubAdmin) { unsubAdmin(); unsubAdmin = null; }
   if (unsubCoaches) { unsubCoaches(); unsubCoaches = null; }
   if (unsubLessons) { unsubLessons(); unsubLessons = null; }
 
   if (state.mode === "cloud") {
+    unsubAdmin = onSnapshot(
+      adminDoc(),
+      (snap) => {
+        state.superAdmin = snap.exists() ? snap.data() : null;
+        tryRestoreSession();
+        onRender();
+      },
+      () => {}
+    );
+
     unsubCoaches = onSnapshot(
       coachesCol(),
       (snap) => {
@@ -187,12 +212,14 @@ export function subscribeDirectory() {
         const rows = [];
         snap.forEach((s) => rows.push(s.data()));
         state.coaches = rows.sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"));
+        syncAuthPickersAfterDirectoryLoad();
         tryRestoreSession();
+        if (isSuperAdmin()) refreshAdminStudentCounts();
         onRender();
       },
       (err) => {
         state.syncStatus = "error";
-        state.syncError = `Firestore 연결 오류: ${err.code || err.message} (보안 규칙을 확인하세요)`;
+        state.syncError = `Firestore 연결 오류: ${err.code || err.message} (firestore.rules를 게시했는지 확인하세요)`;
         onRender();
       }
     );
@@ -206,6 +233,7 @@ export function subscribeDirectory() {
           if (d && d.isActive !== false) rows.push(d);
         });
         state.lessons = rows.sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "ko"));
+        syncAuthPickersAfterDirectoryLoad();
         syncLessonSelectionAfterDirectoryLoad();
         onRender();
       },
@@ -216,9 +244,24 @@ export function subscribeDirectory() {
   } else {
     state.syncStatus = "local";
     setupLocalSync();
+    loadLocalAdmin();
     loadLocalCoaches();
     loadLocalLessons();
   }
+}
+
+export async function refreshAdminStudentCounts() {
+  const counts = {};
+  for (const c of state.coaches) {
+    try {
+      const list = await fetchStudentsOnce(c.id);
+      counts[c.id] = list.length;
+    } catch (_) {
+      counts[c.id] = 0;
+    }
+  }
+  state.adminStudentCounts = counts;
+  onRender();
 }
 
 export function subscribeStudents(coachId = state.currentCoachId) {
@@ -232,7 +275,6 @@ export function subscribeStudents(coachId = state.currentCoachId) {
       const rows = [];
       snap.forEach((s) => rows.push(s.data()));
       state.students = rows.sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"));
-      // Keep student currentUser synced if edited by coach
       if (state.currentUser?.role === "student") {
         const updated = state.students.find((x) => x.id === state.currentUser.id);
         if (updated) {
@@ -294,16 +336,29 @@ export function unsubscribeMonthLogs() {
   if (unsubLogs) { unsubLogs(); unsubLogs = null; }
 }
 
-function syncLessonSelectionAfterDirectoryLoad() {
-  if (!state.currentUser) {
-    if (state.urlLessonId && state.lessons.some((l) => l.id === state.urlLessonId)) {
-      state.authSelectedLessonId = state.urlLessonId;
-    } else if (!state.authSelectedLessonId || !state.lessons.some((l) => l.id === state.authSelectedLessonId)) {
-      state.authSelectedLessonId = state.lessons[0]?.id || "";
+function syncAuthPickersAfterDirectoryLoad() {
+  if (state.currentUser) return;
+  if (state.urlLessonId) {
+    const l = state.lessons.find((x) => x.id === state.urlLessonId);
+    if (l) {
+      state.authSelectedCoachId = l.coachId;
+      state.authSelectedLessonId = l.id;
+      return;
     }
-    return;
   }
+  if (state.urlCoachId && state.coaches.some((c) => c.id === state.urlCoachId)) {
+    state.authSelectedCoachId = state.urlCoachId;
+  } else if (!state.authSelectedCoachId || !state.coaches.some((c) => c.id === state.authSelectedCoachId)) {
+    state.authSelectedCoachId = state.coaches[0]?.id || "";
+  }
+  const cLessons = getCoachLessons(state.authSelectedCoachId);
+  if (!state.authSelectedLessonId || !cLessons.some((l) => l.id === state.authSelectedLessonId)) {
+    state.authSelectedLessonId = cLessons[0]?.id || "";
+  }
+}
 
+function syncLessonSelectionAfterDirectoryLoad() {
+  if (!state.currentUser || isSuperAdmin()) return;
   const coachLessons = getCoachLessons(state.currentCoachId);
   if (coachLessons.length > 0 && !coachLessons.some((l) => l.id === state.currentLessonId)) {
     state.currentLessonId = coachLessons[0].id;
@@ -316,6 +371,15 @@ async function tryRestoreSession() {
   if (state.currentUser) return;
   const saved = getSavedSessionLocal();
   if (!saved || !saved.id || !saved.role) return;
+
+  if (saved.role === "superadmin") {
+    if (state.superAdmin && state.superAdmin.pinHash === saved.pinHash) {
+      state.currentUser = { ...state.superAdmin, role: "superadmin" };
+      refreshAdminStudentCounts();
+      onRender();
+    }
+    return;
+  }
 
   if (saved.role === "instructor") {
     const found = state.coaches.find((c) => c.id === saved.id && c.pinHash === saved.pinHash);
@@ -334,6 +398,7 @@ async function tryRestoreSession() {
     subscribeDay();
     onRender();
   } else if (saved.role === "student" && saved.coachId) {
+    if (!state.coaches.some((c) => c.id === saved.coachId)) return;
     const roster = await fetchStudentsOnce(saved.coachId);
     const found = roster.find((s) => s.id === saved.id && s.pinHash === saved.pinHash);
     if (!found) return;
@@ -375,6 +440,17 @@ export async function initStorage() {
 }
 
 /* ===================== CRUD Operations ===================== */
+export async function saveSuperAdmin(adminObj) {
+  const payload = { id: "superadmin", ...adminObj, updatedAt: Date.now() };
+  if (state.mode === "cloud") {
+    await setDoc(adminDoc(), payload, { merge: true });
+  } else {
+    lsSet(K_ADMIN, payload, "admin");
+    state.superAdmin = payload;
+    onRender();
+  }
+}
+
 export async function saveCoach(coachObj) {
   if (state.mode === "cloud") {
     await setDoc(coachDoc(coachObj.id), coachObj, { merge: true });
@@ -383,6 +459,17 @@ export async function saveCoach(coachObj) {
     list.push(coachObj);
     lsSet(K_COACHES, list, "coaches");
     state.coaches = list.sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"));
+    onRender();
+  }
+}
+
+export async function deleteCoachDoc(coachId) {
+  if (state.mode === "cloud") {
+    await deleteDoc(coachDoc(coachId));
+  } else {
+    const list = lsGet(K_COACHES, []).filter((c) => c.id !== coachId);
+    lsSet(K_COACHES, list, "coaches");
+    state.coaches = list;
     onRender();
   }
 }
@@ -401,8 +488,7 @@ export async function saveLesson(lessonObj) {
   } else {
     const list = lsGet(K_LESSONS, []).filter((l) => l.id !== payload.id);
     const existing = lsGet(K_LESSONS, []).find((l) => l.id === payload.id) || {};
-    const merged = { ...existing, ...payload };
-    list.push(merged);
+    list.push({ ...existing, ...payload });
     lsSet(K_LESSONS, list, "lessons");
     state.lessons = list.filter((l) => l.isActive !== false);
     onRender();

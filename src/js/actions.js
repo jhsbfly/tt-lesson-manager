@@ -7,24 +7,24 @@ import {
   isCoach,
   isDayCancelled,
   isMyBooking,
+  isSuperAdmin,
   state,
 } from "./state.js";
 import {
   addDays,
-  cleanCode,
   copyText,
   csvCell,
   downloadFile,
   fmtClock,
   fmtHMS,
   genId,
-  genLessonCode,
   getDayKo,
   getLogType,
   isBlockCancelLog,
   localDateStr,
   pad,
   sha256,
+  syncScreenWakeLock,
   toast,
   toHM,
   toMin,
@@ -34,17 +34,20 @@ import { checkOverlap, computeDelayInfo, swapTwoBookings } from "./scheduleLogic
 import {
   archiveLesson,
   clearWorkspaceSubs,
+  deleteCoachDoc,
   deleteLogDoc,
   deleteStudentDoc,
   fetchStudentsOnce,
   mutateDayBookings,
   mutateDayDoc,
   readDayDocOnce,
+  refreshAdminStudentCounts,
   saveCoach,
   saveLesson,
   saveLogDoc,
   saveSessionLocal,
   saveStudent,
+  saveSuperAdmin,
   subscribeDay,
   subscribeMonthLogs,
   subscribeStudents,
@@ -63,7 +66,7 @@ export function selectLesson(lessonId, { updateUrl = true } = {}) {
   const target = state.lessons.find((l) => l.id === lessonId);
   if (!target) return;
   state.currentLessonId = lessonId;
-  if (state.currentUser) {
+  if (state.currentUser && !isSuperAdmin()) {
     saveSessionLocal({
       role: state.currentUser.role,
       id: state.currentUser.id,
@@ -98,6 +101,7 @@ export function switchTab(tab) {
 export function logoutUser() {
   saveSessionLocal(null);
   clearWorkspaceSubs();
+  syncScreenWakeLock(false);
   state.currentUser = null;
   state.currentCoachId = "";
   state.bookings = {};
@@ -108,7 +112,134 @@ export function logoutUser() {
   triggerRender();
 }
 
-/* ===================== Auth Actions ===================== */
+/* ===================== Super Admin Auth & Coach CRUD ===================== */
+export async function registerSuperAdmin({ name, pin }) {
+  if (state.superAdmin) throw new Error("이미 최고 관리자가 등록되어 있습니다. 로그인해 주세요.");
+  const pinHash = await sha256(pin);
+  const obj = { id: "superadmin", name: name.trim(), pinHash, createdAt: Date.now() };
+  await saveSuperAdmin(obj);
+  state.currentUser = { ...obj, role: "superadmin" };
+  saveSessionLocal({ role: "superadmin", id: "superadmin", pinHash });
+  await refreshAdminStudentCounts();
+  triggerRender();
+}
+
+export async function loginSuperAdmin({ name, pin }) {
+  if (!state.superAdmin) throw new Error("등록된 최고 관리자가 없습니다. 먼저 최초 설정을 진행해 주세요.");
+  const pinHash = await sha256(pin);
+  if (state.superAdmin.name !== name.trim() || state.superAdmin.pinHash !== pinHash) {
+    throw new Error("최고 관리자 이름 또는 PIN 번호가 일치하지 않습니다.");
+  }
+  state.currentUser = { ...state.superAdmin, role: "superadmin" };
+  saveSessionLocal({ role: "superadmin", id: "superadmin", pinHash });
+  await refreshAdminStudentCounts();
+  triggerRender();
+}
+
+export async function updateSuperAdminProfile({ name, newPin }) {
+  if (!isSuperAdmin() || !state.superAdmin) return;
+  const next = {
+    ...state.superAdmin,
+    name: name.trim() || state.superAdmin.name,
+  };
+  if (newPin) next.pinHash = await sha256(newPin);
+  await saveSuperAdmin(next);
+  state.currentUser = { ...next, role: "superadmin" };
+  saveSessionLocal({ role: "superadmin", id: "superadmin", pinHash: next.pinHash });
+  toast("최고 관리자 정보가 저장되었습니다", "success");
+  triggerRender();
+}
+
+export async function adminCreateCoach({ name, clubName, firstLessonTitle, startHour, endHour, pin }) {
+  if (!isSuperAdmin()) return;
+  const cleanName = name.trim();
+  if (!cleanName) throw new Error("강사 이름을 입력해 주세요.");
+  if (!pin || pin.length < 4 || pin.length > 6) throw new Error("초기 PIN은 숫자 4~6자리로 입력해 주세요.");
+  const dup = state.coaches.find((c) => c.name === cleanName && (c.clubName || "") === (clubName || "").trim());
+  if (dup) throw new Error("같은 이름·소속의 강사가 이미 등록되어 있습니다.");
+
+  const coachId = genId("coach");
+  const coachObj = {
+    id: coachId,
+    name: cleanName,
+    clubName: (clubName || "").trim(),
+    pinHash: await sha256(pin),
+    createdAt: Date.now(),
+  };
+
+  const sh = Math.max(6, Math.min(22, Number(startHour) || 18));
+  const eh = Math.max(sh + 1, Math.min(24, Number(endHour) || 22));
+  const lessonId = genId("lsn");
+
+  await saveCoach(coachObj);
+  await saveLesson({
+    id: lessonId,
+    coachId,
+    coachName: cleanName,
+    clubName: coachObj.clubName,
+    title: (firstLessonTitle || "기본 레슨반").trim(),
+    startHour: sh,
+    endHour: eh,
+    weekdaysLabel: "월~금",
+    description: "",
+    isActive: true,
+    delayNotice: "",
+    delayNoticeAt: 0,
+    timer: { ...DEFAULT_TIMER },
+    createdAt: Date.now(),
+  });
+  await refreshAdminStudentCounts();
+  toast(`${cleanName} 강사가 등록되었습니다`, "success");
+}
+
+export async function adminUpdateCoach({ coachId, name, clubName, newPin }) {
+  if (!isSuperAdmin()) return;
+  const existing = state.coaches.find((c) => c.id === coachId);
+  if (!existing) throw new Error("강사 정보를 찾을 수 없습니다.");
+  const cleanName = name.trim();
+  if (!cleanName) throw new Error("강사 이름을 입력해 주세요.");
+
+  const next = {
+    ...existing,
+    name: cleanName,
+    clubName: (clubName || "").trim(),
+    updatedAt: Date.now(),
+  };
+  if (newPin) next.pinHash = await sha256(newPin);
+  await saveCoach(next);
+  for (const l of getCoachLessons(coachId)) {
+    await updateLessonFields(l.id, { coachName: next.name, clubName: next.clubName });
+  }
+  toast(`${cleanName} 강사 정보가 수정되었습니다`, "success");
+}
+
+export async function adminDeleteCoach(coachId) {
+  if (!isSuperAdmin()) return;
+  const target = state.coaches.find((c) => c.id === coachId);
+  if (!target) return;
+  const lessons = getCoachLessons(coachId);
+  const ok = confirm(
+    `[${target.name} 강사]를 삭제할까요?\n해당 강사의 운영 레슨 ${lessons.length}개도 모두 비활성화되어 수강생 선택 목록에서 사라집니다.`
+  );
+  if (!ok) return;
+  for (const l of lessons) {
+    await archiveLesson(l.id);
+  }
+  await deleteCoachDoc(coachId);
+  await refreshAdminStudentCounts();
+  toast(`${target.name} 강사가 삭제되었습니다`, "info");
+}
+
+export async function adminArchiveLesson(lessonId) {
+  if (!isSuperAdmin()) return;
+  const l = state.lessons.find((x) => x.id === lessonId);
+  if (!l) return;
+  if (!confirm(`[${l.title}] 레슨을 삭제(비활성화)할까요?`)) return;
+  await archiveLesson(lessonId);
+  toast(`[${l.title}] 레슨이 삭제되었습니다`, "info");
+}
+
+/* ===================== Coach & Student Auth Actions ===================== */
 export async function registerCoach({ name, clubName, firstLessonTitle, startHour, endHour, pin }) {
   const dup = state.coaches.find((c) => c.name === name && (c.clubName || "") === (clubName || ""));
   if (dup) throw new Error("같은 이름·소속의 강사가 이미 등록되어 있습니다. 로그인 탭을 이용해 주세요.");
@@ -132,7 +263,6 @@ export async function registerCoach({ name, clubName, firstLessonTitle, startHou
     coachName: name,
     clubName: clubName || "",
     title: firstLessonTitle || "기본 레슨반",
-    code: genLessonCode(),
     startHour: sh,
     endHour: eh,
     weekdaysLabel: "월~금",
@@ -180,7 +310,6 @@ export async function loginCoach({ coachId, name, pin }) {
       coachName: found.name,
       clubName: found.clubName || "",
       title: "기본 레슨반",
-      code: genLessonCode(),
       startHour: 18,
       endHour: 22,
       weekdaysLabel: "월~금",
@@ -238,7 +367,6 @@ export async function loginStudent({ lessonId, name, pin }) {
   const found = roster.find((s) => s.name === name && s.pinHash === pinHash);
   if (!found) throw new Error("수강생 이름 또는 PIN 번호가 일치하지 않습니다.");
 
-  // Automatically add lessonId to student's lessonIds if missing
   if (!Array.isArray(found.lessonIds) || !found.lessonIds.includes(lesson.id)) {
     const nextIds = Array.from(new Set([...(found.lessonIds || []), lesson.id]));
     await saveStudent(lesson.coachId, { ...found, lessonIds: nextIds });
@@ -255,13 +383,12 @@ export async function loginStudent({ lessonId, name, pin }) {
 }
 
 /* ===================== Lesson (Class) Management ===================== */
-export async function createNewLesson({ title, startHour, endHour, weekdaysLabel, code, description }) {
+export async function createNewLesson({ title, startHour, endHour, weekdaysLabel, description }) {
   if (!isCoach()) return;
   const coach = getCurrentCoach();
   const sh = Math.max(6, Math.min(22, Number(startHour) || 18));
   const eh = Math.max(sh + 1, Math.min(24, Number(endHour) || 22));
   const id = genId("lsn");
-  const cleanC = cleanCode(code) || genLessonCode();
 
   await saveLesson({
     id,
@@ -269,7 +396,6 @@ export async function createNewLesson({ title, startHour, endHour, weekdaysLabel
     coachName: coach?.name || state.currentUser.name,
     clubName: coach?.clubName || state.currentUser.clubName || "",
     title: title.trim(),
-    code: cleanC,
     startHour: sh,
     endHour: eh,
     weekdaysLabel: (weekdaysLabel || "").trim(),
@@ -314,11 +440,8 @@ export async function updateCoachProfile({ name, clubName, newPin }) {
     clubName: clubName.trim(),
     updatedAt: Date.now(),
   };
-  if (newPin) {
-    patch.pinHash = await sha256(newPin);
-  }
+  if (newPin) patch.pinHash = await sha256(newPin);
   await saveCoach(patch);
-  // Propagate coachName & clubName to coach's lessons
   for (const l of getCoachLessons(coach.id)) {
     await updateLessonFields(l.id, { coachName: patch.name, clubName: patch.clubName });
   }
@@ -381,6 +504,23 @@ export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, 
     await saveStudent(state.currentCoachId, updated);
     toast(`${cleanName}님 정보가 수정되었습니다`, "success");
   }
+}
+
+export async function toggleStudentInCurrentLesson(studentId) {
+  if (!isCoach() || !state.currentLessonId) return;
+  const existing = state.students.find((s) => s.id === studentId);
+  if (!existing) return;
+  const curIds = new Set(existing.lessonIds || []);
+  let added = false;
+  if (curIds.has(state.currentLessonId)) {
+    curIds.delete(state.currentLessonId);
+  } else {
+    curIds.add(state.currentLessonId);
+    added = true;
+  }
+  await saveStudent(state.currentCoachId, { ...existing, lessonIds: Array.from(curIds) });
+  const lessonTitle = getCurrentLesson()?.title || "현재 레슨";
+  toast(added ? `${existing.name}님을 [${lessonTitle}]에 배정했습니다` : `${existing.name}님을 [${lessonTitle}]에서 제외했습니다`, "info");
 }
 
 export async function resetStudentPin(studentId, newPin) {
@@ -499,6 +639,7 @@ export async function startLessonTimer({ studentId = "", studentName, times, boo
       memo: booking?.memo || "",
       label: "",
     });
+    syncScreenWakeLock(true);
     toast(`${studentName}님 (${times}타임) 레슨 시작!`, "success");
   } catch (err) {
     toast(`시작 오류: ${err.message}`, "error");
@@ -514,9 +655,11 @@ export async function togglePauseTimer() {
   if (!t.isPaused) {
     const rem = Math.max(0, Math.ceil((Number(t.endTs) - Date.now()) / 1000));
     await saveTimer({ ...t, isPaused: true, pausedRemainingSec: rem });
+    syncScreenWakeLock(false);
   } else {
     const rem = Math.max(0, Number(t.pausedRemainingSec || 0));
     await saveTimer({ ...t, isPaused: false, endTs: Date.now() + rem * 1000, pausedRemainingSec: 0 });
+    syncScreenWakeLock(true);
   }
 }
 
@@ -556,6 +699,7 @@ export async function startManualBreakTimer(min, label) {
     instructorName: state.currentUser.name,
     label: label || `잠시 휴식 (${min}분)`,
   });
+  syncScreenWakeLock(true);
   toast(`${min}분 수동 휴식 시작 (수강생 화면 공유됨)`, "info");
 }
 
@@ -599,6 +743,7 @@ export async function finishLessonTimer() {
     });
 
     await saveTimer({ ...DEFAULT_TIMER });
+    syncScreenWakeLock(false);
     toast(`${t.studentName}님 레슨 완료 · 달력에 기록됨`, "success");
   } catch (err) {
     toast(`완료 처리 오류: ${err.message}`, "error");
@@ -621,12 +766,14 @@ export async function cancelActiveTimerAndRestore() {
     });
   }
   await saveTimer({ ...DEFAULT_TIMER });
+  syncScreenWakeLock(false);
   toast("예약 대기 상태로 복구되었습니다", "info");
 }
 
 export async function resetTimerToIdle() {
   if (!isCoach() || !state.currentLessonId) return;
   await saveTimer({ ...DEFAULT_TIMER });
+  syncScreenWakeLock(false);
 }
 
 /* ===================== Booking / Absence / Cancel Actions ===================== */
@@ -1014,7 +1161,7 @@ export async function copyTodayNotice() {
       lines.push(`• ${b.startTime} ${b.studentName} (${b.times}타임)${st}${b.status === "booked" && b.isLate ? " [지각]" : ""}${dTxt}`);
     }
   }
-  const shareUrl = `${window.location.origin}${window.location.pathname}?lesson=${encodeURIComponent(state.currentLessonId)}&role=student`;
+  const shareUrl = `${window.location.origin}${window.location.pathname}?coach=${encodeURIComponent(state.currentCoachId)}&lesson=${encodeURIComponent(state.currentLessonId)}&role=student`;
   lines.push(`\n실시간 확인·예약:\n${shareUrl}`);
   toast((await copyText(lines.join("\n"))) ? "카톡 현황 문구 복사 완료!" : "복사 실패", "success");
 }

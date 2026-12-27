@@ -1,5 +1,12 @@
-import { getCurrentLesson, isCoach, state } from "./state.js";
-import { addDays, localDateStr, unlockAudio } from "./utils.js";
+import { getCurrentLesson, isCoach, isSuperAdmin, state } from "./state.js";
+import {
+  addDays,
+  hideVisualFlashAlert,
+  localDateStr,
+  playChime,
+  toast,
+  unlockAudio,
+} from "./utils.js";
 import { initStorage, setRenderCallback, subscribeDay } from "./storage.js";
 import {
   copyLastWeekSchedule,
@@ -10,6 +17,7 @@ import {
   switchTab,
 } from "./actions.js";
 import { bindAuthEvents, renderAuthView } from "./ui/authView.js";
+import { bindAdminEvents, renderAdminView } from "./ui/adminView.js";
 import {
   bindScheduleEvents,
   renderBanners,
@@ -73,22 +81,39 @@ function renderAll() {
 
   renderHeaderAndLessonBar();
   renderBanners();
+
+  if (isSuperAdmin()) {
+    renderAdminView();
+    return;
+  }
+
   renderLiveActions();
   updateLiveClockAndTimer();
   renderSideHero();
 
   if (state.activeTab === "schedule") renderScheduleGrid();
-  else if (state.activeTab === "calendar") renderCalendarView();
   else if (state.activeTab === "students" && isCoach()) renderStudentsView();
+  else if (state.activeTab === "calendar") renderCalendarView();
 }
 
 function bindGlobalEvents() {
-  // Header & lesson bar
   document.getElementById("soundToggleBtn").onclick = () => {
     state.soundOn = !state.soundOn;
     if (state.soundOn) unlockAudio();
     renderHeaderAndLessonBar();
   };
+
+  document.getElementById("soundTestBtn").onclick = () => {
+    unlockAudio();
+    playChime("lesson", true);
+    toast("🔊 알림음 테스트! 무음 모드에서는 미디어 음량(음표)을 올려 두세요.", "success");
+  };
+
+  document.getElementById("flashDismissBtn").onclick = hideVisualFlashAlert;
+  document.getElementById("flashOverlay").onclick = (e) => {
+    if (e.target.id === "flashOverlay") hideVisualFlashAlert();
+  };
+
   document.getElementById("openSettingsBtn").onclick = openSettingsModal;
   document.getElementById("logoutBtn").onclick = () => {
     if (confirm("로그아웃할까요?")) logoutUser();
@@ -97,6 +122,7 @@ function bindGlobalEvents() {
   document.getElementById("activeLessonSelect").onchange = (e) => {
     selectLesson(e.target.value);
   };
+  document.getElementById("quickStudentsBtn").onclick = () => switchTab("students");
   document.getElementById("addLessonBtn").onclick = () => openLessonFormModal(null);
   document.getElementById("manageLessonBtn").onclick = () => {
     const cur = getCurrentLesson();
@@ -105,8 +131,8 @@ function bindGlobalEvents() {
 
   // Tabs
   document.getElementById("tabScheduleBtn").onclick = () => switchTab("schedule");
-  document.getElementById("tabCalendarBtn").onclick = () => switchTab("calendar");
   document.getElementById("tabStudentsBtn").onclick = () => switchTab("students");
+  document.getElementById("tabCalendarBtn").onclick = () => switchTab("calendar");
 
   // Date navigation
   document.getElementById("prevDayBtn").onclick = () => {
@@ -137,9 +163,9 @@ function bindGlobalEvents() {
     if (e.target.id === "modalBackdrop") closeModal();
   };
 
-  // Tab visibility refresh
+  // Tab visibility refresh & Wake Lock re-acquisition
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && state.currentUser) {
+    if (!document.hidden && state.currentUser && !isSuperAdmin()) {
       updateLiveClockAndTimer();
       renderSideHero();
       if (state.activeTab === "schedule") renderScheduleGrid();
@@ -149,7 +175,7 @@ function bindGlobalEvents() {
 
 function startTickLoop() {
   setInterval(() => {
-    if (!state.currentUser) return;
+    if (!state.currentUser || isSuperAdmin()) return;
     updateLiveClockAndTimer();
     const now = new Date();
     const mk = `${localDateStr(now)}_${now.getHours()}:${now.getMinutes()}`;
@@ -165,6 +191,7 @@ function startTickLoop() {
 setRenderCallback(renderAll);
 setActionsRenderCallback(renderAll);
 bindAuthEvents();
+bindAdminEvents();
 bindGlobalEvents();
 bindScheduleEvents();
 bindCalendarEvents();

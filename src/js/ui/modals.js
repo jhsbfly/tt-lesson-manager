@@ -3,14 +3,15 @@ import {
   getCurrentCoach,
   getCurrentLesson,
   getCurrentTimer,
+  getStudentsForCurrentLesson,
   isCoach,
   isDayCancelled,
   isMyBooking,
+  isSuperAdmin,
   state,
 } from "../state.js";
 import {
   buildHourOptionsHtml,
-  cleanCode,
   copyText,
   esc,
   fmtClock,
@@ -22,6 +23,8 @@ import {
 import { checkOverlap, computeDelayInfo, swapTwoBookings } from "../scheduleLogic.js";
 import { mutateDayBookings } from "../storage.js";
 import {
+  adminCreateCoach,
+  adminUpdateCoach,
   blockEmptySlotAsCancel,
   cancelOwnBooking,
   clearFullDayCancel,
@@ -38,6 +41,7 @@ import {
   startLessonTimer,
   updateCoachProfile,
   updateCurrentLessonMeta,
+  updateSuperAdminProfile,
   upsertStudentByCoach,
 } from "../actions.js";
 
@@ -65,6 +69,22 @@ function getStudentDatalistOptions() {
     return aIn - bIn || String(a.name).localeCompare(String(b.name), "ko");
   });
   return sorted.map((s) => `<option value="${esc(s.name)}"></option>`).join("");
+}
+
+function renderCurrentLessonStudentChips(dataAttr) {
+  const activeCur = getStudentsForCurrentLesson().filter((s) => s.status !== "paused");
+  if (activeCur.length === 0) return "";
+  return `
+    <div style="margin-top:4px;">
+      <div class="field-hint" style="margin-bottom:4px;">현재 레슨 배정 수강생 (원클릭 선택):</div>
+      <div class="inline-wrap">
+        ${activeCur
+          .slice(0, 14)
+          .map((s) => `<button class="chip chip-student" ${dataAttr}="${esc(s.name)}" type="button">${esc(s.name)}${s.level ? `(${esc(s.level)})` : ""}</button>`)
+          .join("")}
+      </div>
+    </div>
+  `;
 }
 
 /* ===================== Booking Modal ===================== */
@@ -98,8 +118,9 @@ export function openBookingModal(slotTime) {
         ${coach ? `
           <div class="field">
             <label for="bkNameInput">수강생 이름 *</label>
-            <input class="input" id="bkNameInput" list="bkStudList" placeholder="등록 수강생 선택 또는 직접 입력" maxlength="20" />
+            <input class="input" id="bkNameInput" list="bkStudList" placeholder="아래 배정 수강생 탭 또는 직접 입력" maxlength="20" />
             <datalist id="bkStudList">${getStudentDatalistOptions()}</datalist>
+            ${renderCurrentLessonStudentChips("data-pick-bk")}
           </div>
         ` : `
           <div class="detail-box">
@@ -127,6 +148,10 @@ export function openBookingModal(slotTime) {
       <button class="btn ${coach ? "btn-indigo" : "btn-primary"}" id="bkSaveBtn" type="button">예약 확정</button>
     `
   );
+
+  document.querySelectorAll("[data-pick-bk]").forEach((btn) => {
+    btn.onclick = () => { document.getElementById("bkNameInput").value = btn.dataset.pickBk; };
+  });
 
   const t1 = document.getElementById("bkT1");
   const t2 = document.getElementById("bkT2");
@@ -530,6 +555,7 @@ export function openWalkinModal(times) {
         <label for="wiName">수강생 이름</label>
         <input class="input" id="wiName" list="wiList" placeholder="이름 입력 (비워두면 '현장 레슨')" maxlength="20" />
         <datalist id="wiList">${getStudentDatalistOptions()}</datalist>
+        ${renderCurrentLessonStudentChips("data-pick-wi")}
       </div>
     `,
     `
@@ -537,6 +563,9 @@ export function openWalkinModal(times) {
       <button class="btn btn-indigo" id="wiGo" type="button">▶ 바로 시작</button>
     `
   );
+  document.querySelectorAll("[data-pick-wi]").forEach((btn) => {
+    btn.onclick = () => { document.getElementById("wiName").value = btn.dataset.pickWi; };
+  });
   setTimeout(() => document.getElementById("wiName")?.focus(), 40);
   document.getElementById("wiCancel").onclick = closeModal;
   document.getElementById("wiGo").onclick = async () => {
@@ -692,7 +721,7 @@ export function openManualLogModal() {
   };
 }
 
-/* ===================== Lesson (Class) Create & Edit Modals ===================== */
+/* ===================== Lesson (Class) Create & Edit (NO Lesson Code!) ===================== */
 export function openLessonFormModal(editLesson = null) {
   if (!isCoach()) return;
   const isEdit = Boolean(editLesson);
@@ -710,15 +739,9 @@ export function openLessonFormModal(editLesson = null) {
         <div class="field"><label for="lfSH">운영 시작 시간</label><select class="select" id="lfSH">${buildHourOptionsHtml(sh, 6, 22)}</select></div>
         <div class="field"><label for="lfEH">운영 종료 시간</label><select class="select" id="lfEH">${buildHourOptionsHtml(eh, 7, 24)}</select></div>
       </div>
-      <div class="field-row">
-        <div class="field">
-          <label for="lfWeekdays">진행 요일 안내 (선택)</label>
-          <input class="input" id="lfWeekdays" type="text" value="${esc(editLesson?.weekdaysLabel || "월~금")}" placeholder="예: 월·수·금 / 화·목" maxlength="20" />
-        </div>
-        <div class="field">
-          <label for="lfCode">레슨 코드 (공유/검색용)</label>
-          <input class="input" id="lfCode" type="text" value="${esc(editLesson?.code || "")}" placeholder="비우면 자동 생성" maxlength="16" />
-        </div>
+      <div class="field">
+        <label for="lfWeekdays">진행 요일 안내 (선택)</label>
+        <input class="input" id="lfWeekdays" type="text" value="${esc(editLesson?.weekdaysLabel || "월~금")}" placeholder="예: 월·수·금 / 화·목 / 주말" maxlength="20" />
       </div>
       <div class="field">
         <label for="lfDesc">레슨 설명 (선택)</label>
@@ -744,21 +767,13 @@ export function openLessonFormModal(editLesson = null) {
     let endHour = Number(document.getElementById("lfEH").value);
     if (endHour <= startHour) endHour = Math.min(24, startHour + 1);
     const weekdaysLabel = document.getElementById("lfWeekdays").value.trim();
-    const code = cleanCode(document.getElementById("lfCode").value);
     const description = document.getElementById("lfDesc").value.trim();
 
     if (isEdit) {
-      await updateCurrentLessonMeta({
-        title,
-        startHour,
-        endHour,
-        weekdaysLabel,
-        code: code || editLesson.code,
-        description,
-      });
+      await updateCurrentLessonMeta({ title, startHour, endHour, weekdaysLabel, description });
       toast("레슨 정보가 저장되었습니다", "success");
     } else {
-      await createNewLesson({ title, startHour, endHour, weekdaysLabel, code, description });
+      await createNewLesson({ title, startHour, endHour, weekdaysLabel, description });
     }
     closeModal();
   };
@@ -808,7 +823,7 @@ export function openStudentFormModal(editStudent = null) {
         </div>
       </div>
       <div class="field">
-        <label>배정 레슨 선택 (복수 선택 가능)</label>
+        <label>배정 레슨 선택 (레슨별 수강생 구분)</label>
         <div class="lesson-check-list" id="sfLessonsList">
           ${myLessons
             .map(
@@ -829,7 +844,7 @@ export function openStudentFormModal(editStudent = null) {
     `,
     `
       <button class="btn" id="sfCancelBtn" type="button">취소</button>
-      <button class="btn btn-indigo" id="sfSaveBtn" type="button">${isEdit ? "정보 저장" : "수강생 등록"}</button>
+      <button class="btn btn-emerald-solid" id="sfSaveBtn" type="button">${isEdit ? "정보 저장" : "수강생 등록"}</button>
     `
   );
 
@@ -888,14 +903,114 @@ export function openStudentPinModal(student) {
   };
 }
 
+/* ===================== Super Admin Coach Create / Edit Modal ===================== */
+export function openAdminCoachModal(editCoach = null) {
+  if (!isSuperAdmin()) return;
+  const isEdit = Boolean(editCoach);
+
+  openModal(
+    isEdit ? `강사 정보 수정 · PIN 변경 (${editCoach.name})` : "새 강사 등록 (최고 관리자)",
+    `
+      <div class="field-row">
+        <div class="field">
+          <label for="acName">강사 이름 *</label>
+          <input class="input" id="acName" type="text" value="${esc(editCoach?.name || "")}" placeholder="예: 김코치" maxlength="20" />
+        </div>
+        <div class="field">
+          <label for="acClub">소속 탁구장 / 클럽 (선택)</label>
+          <input class="input" id="acClub" type="text" value="${esc(editCoach?.clubName || "")}" placeholder="예: OO탁구교실" maxlength="28" />
+        </div>
+      </div>
+      ${!isEdit ? `
+        <div class="field">
+          <label for="acLessonTitle">초기 레슨 이름 *</label>
+          <input class="input" id="acLessonTitle" type="text" value="저녁 레슨반" placeholder="예: 저녁 레슨반" maxlength="28" />
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="acSH">기본 시작 시간</label><select class="select" id="acSH">${buildHourOptionsHtml(18, 6, 22)}</select></div>
+          <div class="field"><label for="acEH">기본 종료 시간</label><select class="select" id="acEH">${buildHourOptionsHtml(22, 7, 24)}</select></div>
+        </div>
+      ` : ""}
+      <div class="field">
+        <label for="acPin">${isEdit ? "강사 로그인 PIN 변경 (비우면 기존 유지)" : "초기 로그인 PIN (숫자 4~6자리) *"}</label>
+        <input class="input tabular" id="acPin" type="password" inputmode="numeric" maxlength="6" placeholder="${isEdit ? "변경 시에만 입력" : "예: 1234"}" />
+      </div>
+    `,
+    `
+      <button class="btn" id="acCancelBtn" type="button">취소</button>
+      <button class="btn btn-admin" id="acSaveBtn" type="button">${isEdit ? "수정 저장" : "강사 등록"}</button>
+    `
+  );
+
+  document.getElementById("acCancelBtn").onclick = closeModal;
+  document.getElementById("acSaveBtn").onclick = async () => {
+    const name = document.getElementById("acName").value.trim();
+    const clubName = document.getElementById("acClub").value.trim();
+    const pin = document.getElementById("acPin").value.replace(/\D/g, "");
+    try {
+      if (isEdit) {
+        if (pin && (pin.length < 4 || pin.length > 6)) {
+          toast("PIN은 숫자 4~6자리로 입력해 주세요.", "error");
+          return;
+        }
+        await adminUpdateCoach({ coachId: editCoach.id, name, clubName, newPin: pin });
+      } else {
+        await adminCreateCoach({
+          name,
+          clubName,
+          firstLessonTitle: document.getElementById("acLessonTitle").value.trim() || "저녁 레슨반",
+          startHour: document.getElementById("acSH").value,
+          endHour: document.getElementById("acEH").value,
+          pin,
+        });
+      }
+      closeModal();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  };
+}
+
 /* ===================== Settings & Share Links Modal ===================== */
 export function openSettingsModal() {
+  const admin = isSuperAdmin();
   const coach = isCoach();
+  const base = `${window.location.origin}${window.location.pathname}`;
+
+  if (admin) {
+    openModal(
+      "최고 관리자 설정",
+      `
+        <div class="field">
+          <label for="saName">최고 관리자 이름</label>
+          <input class="input" id="saName" type="text" value="${esc(state.superAdmin?.name || "")}" maxlength="20" />
+        </div>
+        <div class="field">
+          <label for="saPin">최고 관리자 PIN 변경 (비우면 유지)</label>
+          <input class="input tabular" id="saPin" type="password" inputmode="numeric" maxlength="6" placeholder="새 숫자 4~6자리" />
+        </div>
+        <button class="btn btn-admin btn-block" id="saSaveBtn" type="button">관리자 정보 저장</button>
+        <div class="field-hint">동기화 모드: <strong>${state.mode === "cloud" ? `Firebase 실시간 (${esc(state.appId)})` : "로컬 테스트 모드"}</strong></div>
+      `,
+      `<button class="btn" id="stCloseBtn" type="button">닫기</button>`
+    );
+    document.getElementById("stCloseBtn").onclick = closeModal;
+    document.getElementById("saSaveBtn").onclick = async () => {
+      const newPin = document.getElementById("saPin").value.replace(/\D/g, "");
+      if (newPin && (newPin.length < 4 || newPin.length > 6)) {
+        toast("PIN은 숫자 4~6자리로 입력해 주세요.", "error");
+        return;
+      }
+      await updateSuperAdminProfile({ name: document.getElementById("saName").value, newPin });
+      closeModal();
+    };
+    return;
+  }
+
   const lesson = getCurrentLesson();
   const coachObj = getCurrentCoach();
-  const base = `${window.location.origin}${window.location.pathname}`;
-  const studentUrl = `${base}?lesson=${encodeURIComponent(state.currentLessonId)}&role=student`;
-  const coachUrl = `${base}?lesson=${encodeURIComponent(state.currentLessonId)}&role=instructor`;
+  const studentUrl = `${base}?coach=${encodeURIComponent(state.currentCoachId)}&lesson=${encodeURIComponent(state.currentLessonId)}&role=student`;
+  const coachUrl = `${base}?coach=${encodeURIComponent(state.currentCoachId)}&lesson=${encodeURIComponent(state.currentLessonId)}&role=instructor`;
 
   openModal(
     "공유 링크 · 프로필 설정",
@@ -906,7 +1021,7 @@ export function openSettingsModal() {
           <input class="input" id="stStudUrl" type="text" readonly value="${esc(studentUrl)}" style="font-size:12px;" />
           <button class="btn btn-primary" id="stCopyStudUrl" type="button">복사</button>
         </div>
-        <span class="field-hint">수강생이 링크로 접속하면 이 레슨이 자동 선택된 로그인/가입 화면이 열립니다. (레슨 코드: <strong>${esc(lesson?.code || "-")}</strong>)</span>
+        <span class="field-hint">수강생이 이 링크로 접속하면 담당 강사와 레슨이 자동 선택된 화면이 열립니다.</span>
       </div>
 
       ${coach ? `
@@ -935,6 +1050,10 @@ export function openSettingsModal() {
           <div class="field-hint">PIN 변경이 필요한 경우 담당 강사님께 요청해 주세요.</div>
         </div>
       `}
+      <div class="detail-box">
+        <strong>🔊 무음/진동 모드 알림 팁</strong>
+        <span class="field-hint">• 이 앱은 미디어 채널(HTML5 오디오)로 알림음을 재생하므로 스마트폰이 무음/진동이어도 <strong>미디어 음량</strong>만 켜 두면 소리가 울립니다.<br />• 타이머가 진행되는 동안 화면 꺼짐 방지(Wake Lock)와 종료 시 화면 깜빡임·진동이 자동 작동합니다.</span>
+      </div>
       <div class="field-hint">동기화 모드: <strong>${state.mode === "cloud" ? `Firebase 실시간 (${esc(state.appId)})` : "로컬 테스트 모드"}</strong></div>
     `,
     `<button class="btn" id="stCloseBtn" type="button">닫기</button>`

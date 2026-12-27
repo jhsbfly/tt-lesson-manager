@@ -1,4 +1,4 @@
-import { isCoach, state } from "../state.js";
+import { isCoach, isSuperAdmin, state } from "../state.js";
 import { esc, getDayKo, getLogType, isBlockCancelLog, localDateStr, localMonthStr, pad, shiftMonth } from "../utils.js";
 import { subscribeMonthLogs } from "../storage.js";
 import { copyMonthlyNotice, downloadMonthlyCsv, removeLog } from "../actions.js";
@@ -27,7 +27,7 @@ export function getScopedMonthLogs() {
 }
 
 export function renderCalendarView() {
-  if (!state.currentUser) return;
+  if (!state.currentUser || isSuperAdmin()) return;
   const coach = isCoach();
   const [y, m] = state.selectedMonth.split("-").map(Number);
   document.getElementById("monthLabel").textContent = `${y}년 ${m}월`;
@@ -183,7 +183,7 @@ function renderCalendarDayDetail(dayLogs) {
 
   const listEl = document.getElementById("calDayLogsList");
   if (sorted.length === 0) {
-    listEl.innerHTML = `<div style="text-align:center; color:var(--text-light); padding:18px 8px; font-size:13px;">이 날짜에 기록된 레슨·결석·결강 내역이 없습니다.</div>`;
+    listEl.innerHTML = `<div style="text-align:center; color:var(--text-light); padding:18px 8px; font-size:13.5px;">이 날짜에 기록된 레슨·결석·결강 내역이 없습니다.</div>`;
     return;
   }
 
@@ -205,7 +205,7 @@ function renderCalendarDayDetail(dayLogs) {
         <div class="${rowCls}">
           <div style="display:flex; flex-direction:column; gap:3px;">
             <div class="inline-wrap">
-              <strong style="font-size:14.5px;">${esc(l.studentName)}</strong>
+              <strong style="font-size:15px;">${esc(l.studentName)}</strong>
               ${typeBadge}
               ${l.isLate && rType === "lesson" ? `<span class="badge badge-rose">지각</span>` : ""}
               ${l.instructorName ? `<span class="badge badge-slate">담당: ${esc(l.instructorName)}</span>` : ""}
@@ -252,7 +252,7 @@ function renderMonthlyStatsTable(logs) {
       : "";
 
   if (list.length === 0) {
-    wrap.innerHTML = `${dayCxlHtml}<div style="text-align:center; padding:24px; color:var(--text-light); font-size:13px;">해당 월의 집계 대상 기록이 없습니다.</div>`;
+    wrap.innerHTML = `${dayCxlHtml}<div style="text-align:center; padding:24px; color:var(--text-light); font-size:13.5px;">해당 월의 집계 대상 기록이 없습니다.</div>`;
     return;
   }
 
