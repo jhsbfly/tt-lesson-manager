@@ -1,0 +1,18 @@
+{
+  "name": "tt-lesson-manager",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "탁구 강사·수강생 실시간 레슨 타이머, 예약, 결석·결강, 월간 달력 및 수강생 관리 웹앱",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "firebase": "^10.14.1"
+  },
+  "devDependencies": {
+    "vite": "^5.4.10"
+  }
+}
