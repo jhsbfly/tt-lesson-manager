@@ -12,9 +12,12 @@ import {
 import {
   esc,
   fmtClock,
+  fmtCoachLabel,
   fmtCountdown,
   fmtHMS,
+  getCurrentCycleRange,
   getDayKo,
+  getEffectiveCycleStartDay,
   localDateStr,
   pad,
   playChime,
@@ -65,12 +68,14 @@ export function renderHeaderAndLessonBar() {
 
   const clubText = admin
     ? `전체 강사 ${state.coaches.length}명`
-    : [lesson?.clubName, lesson?.coachName ? `${lesson.coachName} 강사` : ""].filter(Boolean).join(" · ");
+    : [lesson?.clubName, lesson?.coachName ? fmtCoachLabel(lesson.coachName) : ""].filter(Boolean).join(" · ");
   document.getElementById("headerClubBadge").textContent = clubText || "레슨실";
 
   document.getElementById("userChip").textContent = admin
     ? `${state.currentUser.name} 관리자`
-    : `${state.currentUser.name} ${coach ? "강사" : "님"}`;
+    : coach
+    ? fmtCoachLabel(state.currentUser.name)
+    : `${state.currentUser.name} 님`;
   document.getElementById("soundToggleBtn").textContent = state.soundOn ? "🔔 알림음" : "🔕 무음";
   const pushBtn = document.getElementById("pushToggleBtn");
   const pushSt = getPushStatus();
@@ -94,7 +99,8 @@ export function renderHeaderAndLessonBar() {
     .map((l) => {
       const timeLabel = `${pad(l.startHour)}~${pad(l.endHour)}시`;
       const wd = l.weekdaysLabel ? ` · ${l.weekdaysLabel}` : "";
-      return `<option value="${esc(l.id)}" ${l.id === state.currentLessonId ? "selected" : ""}>${esc(l.title)} (${timeLabel}${esc(wd)})</option>`;
+      const cNote = Number(l.cycleStartDay || 1) > 1 ? ` · 매월${l.cycleStartDay}일` : "";
+      return `<option value="${esc(l.id)}" ${l.id === state.currentLessonId ? "selected" : ""}>${esc(l.title)} (${timeLabel}${esc(wd)}${esc(cNote)})</option>`;
     })
     .join("");
   document.getElementById("lessonBarLabel").textContent = coach ? `내 레슨 (${visibleLessons.length})` : "참여 레슨";
@@ -426,6 +432,9 @@ export function renderSideHero() {
   }
 
   // Student Side Card
+  const myCycleDay = getEffectiveCycleStartDay(state.currentUser, lesson);
+  const myCycle = getCurrentCycleRange(myCycleDay);
+  const myCycleInfoLine = `<span class="tabular" style="font-size:12px; color:var(--teal-text); font-weight:700;">🗓️ 내 회차: ${myCycle.shortRange} (매월 ${myCycleDay}일 기준 · 마감 D-${myCycle.daysLeft})</span>`;
   const myAll = Object.values(state.bookings || {})
     .filter((b) => isMyBooking(b))
     .sort((a, b) => toMin(a.startTime) - toMin(b.startTime));
@@ -461,7 +470,7 @@ export function renderSideHero() {
       <div>
         <div class="side-label"><span>내 예약 현황 (${isViewingToday ? "오늘" : state.selectedDate})</span><span class="badge badge-teal">${esc(state.currentUser.name)}님</span></div>
         <div class="side-big" style="font-size:18px;">${esc(msg)}</div>
-        <div class="side-meta"><span>${esc(sub)}</span></div>
+        <div class="side-meta"><span>${esc(sub)}</span>${myCycleInfoLine}</div>
       </div>
       <div class="side-foot">
         <button class="btn btn-primary btn-sm" id="sideGoCalBtn" type="button">🗓️ 내 월간 달력 보기</button>
@@ -491,6 +500,7 @@ export function renderSideHero() {
         ${info?.delayMin > 0 ? `<span style="color:var(--amber-text); font-weight:800;">예상 시간: ${fmtClock(info.expStart)} ~ ${fmtClock(info.expEnd)}</span>` : `<span>정시 진행 예정입니다.</span>`}
         ${mine.isLate ? `<span style="color:var(--rose); font-weight:800;">지각으로 순서가 조정되었습니다.</span>` : ""}
         ${mine.memo ? `<span>메모: ${esc(mine.memo)}</span>` : ""}
+        ${myCycleInfoLine}
       </div>
     </div>
     <div class="side-foot">

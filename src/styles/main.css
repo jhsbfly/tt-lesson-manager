@@ -89,8 +89,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 /* ================= Auth Screen ================= */
 .auth-shell {
   min-height: 100vh;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 24px 14px;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  padding: 20px 14px 32px;
   background:
     radial-gradient(circle at 12% 14%, rgba(20, 184, 166, 0.18) 0%, transparent 42%),
     radial-gradient(circle at 88% 18%, rgba(79, 70, 229, 0.14) 0%, transparent 44%),
@@ -98,6 +98,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 
 .auth-card {
+  margin: auto 0;
   width: 100%; max-width: 468px;
   background: var(--surface);
   border-radius: 26px;
@@ -109,7 +110,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .auth-hero {
   position: relative;
-  padding: 26px 24px 22px;
+  padding: 20px 22px 17px;
   background: linear-gradient(135deg, #0b132b 0%, #115e59 58%, #0d9488 100%);
   color: #fff;
   overflow: hidden;
@@ -142,7 +143,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .auth-title { font-size: 23px; font-weight: 800; margin: 0 0 5px; letter-spacing: -0.45px; }
 .auth-sub { font-size: 13.5px; color: rgba(255, 255, 255, 0.88); margin: 0; font-weight: 500; }
-.auth-body { padding: 22px 24px 24px; display: flex; flex-direction: column; gap: 15px; }
+.auth-body { padding: 18px 22px 20px; display: flex; flex-direction: column; gap: 12px; }
 
 .step-card {
   background: var(--surface-tint);
@@ -918,4 +919,48 @@ td.num, th.num { text-align: right; }
   .modal-backdrop { align-items: flex-end; padding: 0; }
   .modal { border-radius: 22px 22px 0 0; max-height: 88vh; animation: sheetUp 0.22s ease-out; }
   @keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+}
+
+
+/* ================= Mid-Month Cycle Controls & Calendar Enhancements ================= */
+.cycle-controls-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 9px;
+  margin-top: 11px; padding-top: 11px; border-top: 1px dashed var(--border);
+}
+.period-seg {
+  width: auto; padding: 3px;
+}
+.period-seg .seg-tab {
+  height: 32px; padding: 0 13px; font-size: 12.5px; white-space: nowrap;
+}
+.cycle-banner {
+  margin-top: 11px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #f0fdfa 0%, #eff6ff 100%);
+  border: 1.5px solid #99f6e4;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.cycle-banner-top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+}
+.cal-cell.is-out-range {
+  opacity: 0.34;
+  background: #f1f5f9;
+  border-style: dashed;
+  cursor: default;
+}
+.cal-cell.is-out-range:hover {
+  transform: none;
+  border-color: var(--border);
+  background: #f1f5f9;
+}
+.cal-start-pill {
+  font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px;
+  background: var(--amber-soft); color: var(--amber-text); border: 1px solid #fcd34d;
+}
+.badge-renew {
+  background: linear-gradient(135deg, #fef3c7, #fde68a);
+  color: #92400e;
+  border: 1px solid #f59e0b;
 }

@@ -306,13 +306,23 @@ function loadLocalDay() {
   onRender();
 }
 
+let activeLogStartDate = "";
+let activeLogEndDate = "";
+
+function filterLogsByActiveWindow(all) {
+  if (activeLogStartDate && activeLogEndDate) {
+    return all.filter((l) => l && l.date >= activeLogStartDate && l.date <= activeLogEndDate);
+  }
+  return all.filter((l) => l && l.month === state.selectedMonth);
+}
+
 function loadLocalMonthLogs() {
   if (!state.currentLessonId) {
     state.monthLogs = [];
     return;
   }
   const all = lsGet(kLogs(state.currentLessonId), []);
-  state.monthLogs = all.filter((l) => l.month === state.selectedMonth);
+  state.monthLogs = filterLogsByActiveWindow(all);
   onRender();
 }
 
@@ -447,15 +457,21 @@ export function subscribeDay(lessonId = state.currentLessonId, dateStr = state.s
   }
 }
 
-export function subscribeMonthLogs(lessonId = state.currentLessonId, monthStr = state.selectedMonth) {
+export function subscribeLogsRange(lessonId = state.currentLessonId, startDate = "", endDate = "") {
   if (unsubLogs) { unsubLogs(); unsubLogs = null; }
+  activeLogStartDate = startDate || "";
+  activeLogEndDate = endDate || "";
+
   if (!lessonId) {
     state.monthLogs = [];
     onRender();
     return;
   }
   if (state.mode === "cloud") {
-    const q = query(logsCol(lessonId), where("month", "==", monthStr));
+    const q =
+      startDate && endDate
+        ? query(logsCol(lessonId), where("date", ">=", startDate), where("date", "<=", endDate))
+        : query(logsCol(lessonId), where("month", "==", state.selectedMonth));
     unsubLogs = onSnapshot(
       q,
       (snap) => {
@@ -469,6 +485,19 @@ export function subscribeMonthLogs(lessonId = state.currentLessonId, monthStr = 
   } else {
     loadLocalMonthLogs();
   }
+}
+
+export function subscribeMonthLogs(lessonId = state.currentLessonId, monthStr = state.selectedMonth) {
+  const ym = monthStr || state.selectedMonth;
+  const [y, m] = ym.split("-").map(Number);
+  const prevY = m === 1 ? y - 1 : y;
+  const prevM = m === 1 ? 12 : m - 1;
+  const nextY = m === 12 ? y + 1 : y;
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextLastDay = new Date(nextY, nextM, 0).getDate();
+  const startDate = `${prevY}-${String(prevM).padStart(2, "0")}-01`;
+  const endDate = `${nextY}-${String(nextM).padStart(2, "0")}-${String(nextLastDay).padStart(2, "0")}`;
+  subscribeLogsRange(lessonId, startDate, endDate);
 }
 
 export function unsubscribeMonthLogs() {
@@ -807,7 +836,7 @@ export async function saveLogDoc(lessonId, logObj) {
     all.push(logObj);
     lsSet(kLogs(lessonId), all, "logs", { lessonId });
     if (lessonId === state.currentLessonId) {
-      state.monthLogs = all.filter((l) => l.month === state.selectedMonth);
+      state.monthLogs = filterLogsByActiveWindow(all);
       onRender();
     }
   }
@@ -821,7 +850,7 @@ export async function deleteLogDoc(lessonId, logId) {
     const all = lsGet(kLogs(lessonId), []).filter((l) => l.id !== logId);
     lsSet(kLogs(lessonId), all, "logs", { lessonId });
     if (lessonId === state.currentLessonId) {
-      state.monthLogs = all.filter((l) => l.month === state.selectedMonth);
+      state.monthLogs = filterLogsByActiveWindow(all);
       onRender();
     }
   }

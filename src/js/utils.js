@@ -450,3 +450,105 @@ export function getAvatarMeta(name) {
   const palette = AVATAR_PALETTES[hash % AVATAR_PALETTES.length];
   return { initial, bg: palette.bg, fg: palette.fg };
 }
+
+
+/* ===================== Coach Label & Mid-Month Cycle Helpers ===================== */
+export function fmtCoachLabel(name) {
+  const clean = String(name || "").trim();
+  if (!clean) return "강사";
+  if (clean.endsWith("강사") || clean.endsWith("코치")) return clean;
+  return `${clean} 강사`;
+}
+
+export function clampDayOfMonth(year, month1to12, day) {
+  const maxDay = new Date(year, month1to12, 0).getDate();
+  const d = Math.max(1, Math.min(31, Number(day) || 1));
+  return Math.min(d, maxDay);
+}
+
+export function daysBetween(dateA, dateB) {
+  const a = parseDate(dateA);
+  const b = parseDate(dateB);
+  return Math.round((b.getTime() - a.getTime()) / 86400000);
+}
+
+export function getEffectiveCycleStartDay(student, lesson) {
+  const sDay = Number(student?.cycleStartDay || 0);
+  if (sDay >= 1 && sDay <= 31) return sDay;
+  const lDay = Number(lesson?.cycleStartDay || 0);
+  if (lDay >= 1 && lDay <= 31) return lDay;
+  return 1;
+}
+
+export function getCycleRangeForAnchor(anchorYm, startDay = 1) {
+  const [y, m] = String(anchorYm || localMonthStr()).split("-").map(Number);
+  const d = Math.max(1, Math.min(31, Number(startDay) || 1));
+
+  if (d <= 1) {
+    const lastDay = new Date(y, m, 0).getDate();
+    const startDate = `${y}-${pad(m)}-01`;
+    const endDate = `${y}-${pad(m)}-${pad(lastDay)}`;
+    return {
+      startDate,
+      endDate,
+      anchorMonth: `${y}-${pad(m)}`,
+      startDay: 1,
+      label: `${y}년 ${m}월 (1일~${lastDay}일)`,
+      shortRange: `${pad(m)}/01~${pad(m)}/${pad(lastDay)}`,
+    };
+  }
+
+  const startClamped = clampDayOfMonth(y, m, d);
+  const startDate = `${y}-${pad(m)}-${pad(startClamped)}`;
+  const nextY = m === 12 ? y + 1 : y;
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextStartClamped = clampDayOfMonth(nextY, nextM, d);
+  const nextStartDt = new Date(nextY, nextM - 1, nextStartClamped, 12, 0, 0);
+  nextStartDt.setDate(nextStartDt.getDate() - 1);
+  const endDate = localDateStr(nextStartDt);
+
+  const sm = startDate.slice(5, 7);
+  const sd = startDate.slice(8, 10);
+  const em = endDate.slice(5, 7);
+  const ed = endDate.slice(8, 10);
+  const crossYear = startDate.slice(0, 4) !== endDate.slice(0, 4);
+
+  return {
+    startDate,
+    endDate,
+    anchorMonth: `${y}-${pad(m)}`,
+    startDay: d,
+    label: crossYear
+      ? `${startDate} ~ ${endDate}`
+      : `${y}년 ${Number(sm)}/${Number(sd)} ~ ${Number(em)}/${Number(ed)}`,
+    shortRange: `${sm}/${sd}~${em}/${ed}`,
+  };
+}
+
+export function getCurrentCycleRange(startDay = 1, refDateStr = localDateStr()) {
+  const d = Math.max(1, Math.min(31, Number(startDay) || 1));
+  const [ry, rm, rd] = String(refDateStr).split("-").map(Number);
+
+  let anchorYm = `${ry}-${pad(rm)}`;
+  if (d > 1) {
+    const thisMonthStart = clampDayOfMonth(ry, rm, d);
+    if (rd < thisMonthStart) {
+      anchorYm = shiftMonth(anchorYm, -1);
+    }
+  }
+  const range = getCycleRangeForAnchor(anchorYm, d);
+  const daysLeft = daysBetween(refDateStr, range.endDate);
+  return { ...range, daysLeft };
+}
+
+export function buildDayOfMonthOptionsHtml(selectedDay, { includeInherit = false, inheritLabel = "레슨 기본 기준일 따름" } = {}) {
+  const sel = Number(selectedDay || 0);
+  const opts = [];
+  if (includeInherit) {
+    opts.push(`<option value="0" ${sel === 0 ? "selected" : ""}>${esc(inheritLabel)}</option>`);
+  }
+  for (let d = 1; d <= 31; d++) {
+    opts.push(`<option value="${d}" ${sel === d ? "selected" : ""}>매월 ${d}일 시작</option>`);
+  }
+  return opts.join("");
+}

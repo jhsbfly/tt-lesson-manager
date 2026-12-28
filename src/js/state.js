@@ -56,6 +56,8 @@ export const state = {
   activeTab: "schedule", // schedule | students | calendar
   studentsScope: "current", // current (현재 레슨 수강생) | all (내 전체 수강생)
   calView: "grid", // grid | stats
+  calPeriodMode: "month", // month (1일~말일) | cycle (기준일 주기)
+  calCustomStartDay: 0, // 0 = auto (selected student or lesson default), 1..31 = coach override
   selectedDate: localDateStr(),
   selectedMonth: localMonthStr(),
   calSelectedDate: localDateStr(),

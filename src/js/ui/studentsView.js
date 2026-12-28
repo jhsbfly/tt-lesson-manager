@@ -1,5 +1,5 @@
 import { getCoachLessons, getCurrentLesson, getStudentsForCurrentLesson, isCoach, state } from "../state.js";
-import { esc, getAvatarMeta, getLogType } from "../utils.js";
+import { esc, getAvatarMeta, getCurrentCycleRange, getEffectiveCycleStartDay, getLogType } from "../utils.js";
 import { removeStudentByCoach, toggleStudentInCurrentLesson } from "../actions.js";
 import { openStudentFormModal, openStudentPinModal } from "./modals.js";
 
@@ -8,6 +8,7 @@ export function renderStudentsView() {
 
   const myLessons = getCoachLessons(state.currentCoachId);
   const curLesson = getCurrentLesson();
+  const lessonStartDay = Number(curLesson?.cycleStartDay || 1);
   const lessonNameMap = Object.fromEntries(myLessons.map((l) => [l.id, l.title]));
 
   const all = state.students || [];
@@ -17,9 +18,8 @@ export function renderStudentsView() {
 
   document.getElementById("studentsTitle").textContent = `👥 수강생 관리 · ${curLesson?.title || "레슨"}`;
   document.getElementById("studentsSubLabel").textContent =
-    `강사별로 완전히 분리되어 관리됩니다. 레슨을 전환하면 해당 레슨 수강생만 따로 모아볼 수 있습니다.`;
+    `레슨 기본 기준일: 매월 ${lessonStartDay}일 · 수강생마다 개별 시작일(10일·15일 등)을 따로 설정할 수 있습니다.`;
 
-  // Scope buttons
   const curBtn = document.getElementById("scopeCurrentLessonBtn");
   const allBtn = document.getElementById("scopeAllStudentsBtn");
   curBtn.textContent = `📌 [${curLesson?.title || "현재 레슨"}] 수강생 (${currentLessonStudents.length}명)`;
@@ -31,17 +31,6 @@ export function renderStudentsView() {
   document.getElementById("stStatTotal").textContent = `${all.length}명`;
   document.getElementById("stStatActive").textContent = `${activeCnt}명`;
   document.getElementById("stStatPaused").textContent = `${pausedCnt}명`;
-
-  // Current-month stats for currently selected lesson
-  const monthStats = {};
-  for (const l of state.monthLogs || []) {
-    const key = l.studentId || l.studentName;
-    if (!key) continue;
-    if (!monthStats[key]) monthStats[key] = { done: 0, absent: 0 };
-    const rt = getLogType(l);
-    if (rt === "lesson") monthStats[key].done += 1;
-    else if (rt === "absent") monthStats[key].absent += 1;
-  }
 
   const baseList = state.studentsScope === "current" ? currentLessonStudents : all;
   const q = (document.getElementById("studentSearchInput")?.value || "").trim().toLowerCase();
@@ -64,13 +53,33 @@ export function renderStudentsView() {
     return;
   }
 
+  const allLogs = state.monthLogs || [];
+
   grid.innerHTML = filtered
     .map((s) => {
       const paused = s.status === "paused";
       const inCurLesson = (s.lessonIds || []).includes(state.currentLessonId);
-      const stats = monthStats[s.id] || monthStats[s.name] || { done: 0, absent: 0 };
+      const effDay = getEffectiveCycleStartDay(s, curLesson);
+      const hasCustomDay = Number(s.cycleStartDay || 0) >= 1;
+      const cycle = getCurrentCycleRange(effDay);
+
+      // Compute stats strictly inside THIS student's current active cycle!
+      let doneCnt = 0;
+      let absentCnt = 0;
+      for (const l of allLogs) {
+        if (!l || l.date < cycle.startDate || l.date > cycle.endDate) continue;
+        const match = (l.studentId && l.studentId === s.id) || l.studentName === s.name;
+        if (!match) continue;
+        const rt = getLogType(l);
+        if (rt === "lesson") doneCnt += 1;
+        else if (rt === "absent") absentCnt += 1;
+      }
+
       const quota = Number(s.monthlyQuota || 0);
-      const pct = quota > 0 ? Math.min(100, Math.round((stats.done / quota) * 100)) : 0;
+      const remain = quota > 0 ? Math.max(0, quota - doneCnt) : 0;
+      const pct = quota > 0 ? Math.min(100, Math.round((doneCnt / quota) * 100)) : 0;
+      const isRenewSoon = !paused && ((quota > 0 && doneCnt >= quota) || cycle.daysLeft <= 3);
+
       const assignedTags = (s.lessonIds || [])
         .map((id) => lessonNameMap[id])
         .filter(Boolean)
@@ -78,6 +87,13 @@ export function renderStudentsView() {
         .join("");
 
       const av = getAvatarMeta(s.name);
+      const cycleBadge = hasCustomDay
+        ? `<span class="badge badge-teal">개별 ${effDay}일 시작</span>`
+        : `<span class="badge badge-slate">레슨 ${effDay}일 기준</span>`;
+      const renewBadge = isRenewSoon
+        ? `<span class="badge badge-renew">${quota > 0 && doneCnt >= quota ? "약정 완료 · 재등록" : `만료 D-${cycle.daysLeft}`}</span>`
+        : "";
+
       return `
         <article class="student-card ${paused ? "is-paused" : ""}">
           <div>
@@ -89,15 +105,21 @@ export function renderStudentsView() {
                   ${s.level ? `<span class="badge badge-teal" style="margin-left:5px;">${esc(s.level)}</span>` : ""}
                 </div>
               </div>
-              <span class="badge ${paused ? "badge-slate" : "badge-emerald"}">${paused ? "휴회" : "활동 중"}</span>
+              <div class="inline-wrap" style="justify-content:flex-end;">
+                ${renewBadge}
+                <span class="badge ${paused ? "badge-slate" : "badge-emerald"}">${paused ? "휴회" : "활동 중"}</span>
+              </div>
             </div>
 
-            <div class="student-meta" style="margin-top:8px;">
+            <div class="student-meta" style="margin-top:9px;">
               ${s.phone ? `<span class="tabular">📞 ${esc(s.phone)}</span>` : ""}
-              <div class="student-lessons">${assignedTags || `<span class="badge badge-slate">배정 레슨 없음</span>`}</div>
+              <div class="student-lessons">
+                ${cycleBadge}
+                ${assignedTags || `<span class="badge badge-slate">배정 레슨 없음</span>`}
+              </div>
               <div class="tabular">
-                이번 달(${esc(curLesson?.title || "")}): <strong>완료 ${stats.done}회</strong>${stats.absent > 0 ? ` · <span style="color:var(--rose);">결석 ${stats.absent}회</span>` : ""}
-                ${quota > 0 ? ` / 약정 ${quota}회 (${pct}%)` : ""}
+                회차 <strong>${cycle.shortRange}</strong> (D-${cycle.daysLeft}) · <strong>완료 ${doneCnt}회</strong>${absentCnt > 0 ? ` · <span style="color:var(--rose);">결석 ${absentCnt}회</span>` : ""}
+                ${quota > 0 ? ` / 약정 ${quota}회 (잔여 ${remain}회)` : ""}
               </div>
               ${quota > 0 ? `<div class="quota-bar"><div class="quota-fill" style="width:${pct}%;"></div></div>` : ""}
               ${s.memo ? `<span style="color:var(--text-light);">📝 ${esc(s.memo)}</span>` : ""}
@@ -105,7 +127,7 @@ export function renderStudentsView() {
           </div>
 
           <div class="student-actions">
-            <button class="btn btn-xs btn-indigo" data-st-edit="${esc(s.id)}" type="button">정보 수정</button>
+            <button class="btn btn-xs btn-indigo" data-st-edit="${esc(s.id)}" type="button">정보·기준일 수정</button>
             <button class="btn btn-xs ${inCurLesson ? "btn-amber" : "btn-emerald-solid"}" data-st-toggle="${esc(s.id)}" type="button">${inCurLesson ? "이 레슨 제외" : "+ 이 레슨 배정"}</button>
             <button class="btn btn-xs" data-st-pin="${esc(s.id)}" type="button">PIN 변경</button>
             <button class="btn btn-xs btn-rose" data-st-del="${esc(s.id)}" type="button" style="margin-left:auto;">삭제</button>

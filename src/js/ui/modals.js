@@ -11,10 +11,12 @@ import {
   state,
 } from "../state.js";
 import {
+  buildDayOfMonthOptionsHtml,
   buildHourOptionsHtml,
   copyText,
   esc,
   fmtClock,
+  fmtCoachLabel,
   fmtHMS,
   pad,
   toast,
@@ -729,6 +731,7 @@ export function openLessonFormModal(editLesson = null) {
   const isEdit = Boolean(editLesson);
   const sh = editLesson?.startHour ?? 18;
   const eh = editLesson?.endHour ?? 22;
+  const cDay = Number(editLesson?.cycleStartDay || 1);
 
   openModal(
     isEdit ? `레슨 정보 편집 (${editLesson.title})` : "새 레슨 추가",
@@ -740,6 +743,14 @@ export function openLessonFormModal(editLesson = null) {
       <div class="field-row">
         <div class="field"><label for="lfSH">운영 시작 시간</label><select class="select" id="lfSH">${buildHourOptionsHtml(sh, 6, 22)}</select></div>
         <div class="field"><label for="lfEH">운영 종료 시간</label><select class="select" id="lfEH">${buildHourOptionsHtml(eh, 7, 24)}</select></div>
+      </div>
+      <div class="field">
+        <label for="lfCycleDay">월 레슨 기준 시작일 (반 기본 주기)</label>
+        <select class="select" id="lfCycleDay">${buildDayOfMonthOptionsHtml(cDay)}</select>
+        <div class="inline-wrap" style="margin-top:4px;">
+          ${[1, 5, 10, 15, 20, 25].map((d) => `<button class="chip" data-lfday="${d}" type="button">${d}일</button>`).join("")}
+        </div>
+        <span class="field-hint">15일로 설정하면 매월 15일~다음달 14일을 1회차로 집계합니다. 수강생별 개별 기준일도 따로 지정 가능합니다.</span>
       </div>
       <div class="field">
         <label for="lfWeekdays">진행 요일 안내 (선택)</label>
@@ -757,6 +768,9 @@ export function openLessonFormModal(editLesson = null) {
     `
   );
 
+  document.querySelectorAll("[data-lfday]").forEach((btn) => {
+    btn.onclick = () => { document.getElementById("lfCycleDay").value = btn.dataset.lfday; };
+  });
   document.getElementById("lfCancelBtn").onclick = closeModal;
   document.getElementById("lfDeleteBtn")?.addEventListener("click", async () => {
     closeModal();
@@ -768,14 +782,15 @@ export function openLessonFormModal(editLesson = null) {
     const startHour = Number(document.getElementById("lfSH").value);
     let endHour = Number(document.getElementById("lfEH").value);
     if (endHour <= startHour) endHour = Math.min(24, startHour + 1);
+    const cycleStartDay = Math.max(1, Math.min(31, Number(document.getElementById("lfCycleDay").value) || 1));
     const weekdaysLabel = document.getElementById("lfWeekdays").value.trim();
     const description = document.getElementById("lfDesc").value.trim();
 
     if (isEdit) {
-      await updateCurrentLessonMeta({ title, startHour, endHour, weekdaysLabel, description });
+      await updateCurrentLessonMeta({ title, startHour, endHour, cycleStartDay, weekdaysLabel, description });
       toast("레슨 정보가 저장되었습니다", "success");
     } else {
-      await createNewLesson({ title, startHour, endHour, weekdaysLabel, description });
+      await createNewLesson({ title, startHour, endHour, cycleStartDay, weekdaysLabel, description });
     }
     closeModal();
   };
@@ -807,9 +822,21 @@ export function openStudentFormModal(editStudent = null) {
           <input class="input" id="sfPhone" type="tel" value="${esc(editStudent?.phone || "")}" placeholder="예: 010-1234-5678" maxlength="16" />
         </div>
         <div class="field">
-          <label for="sfQuota">월 약정 횟수 (0=미사용)</label>
+          <label for="sfQuota">회차당 약정 횟수 (0=미사용)</label>
           <input class="input tabular" id="sfQuota" type="number" min="0" max="60" value="${Number(editStudent?.monthlyQuota || 0)}" />
         </div>
+      </div>
+      <div class="field">
+        <label for="sfCycleDay">수강생 개별 기준 시작일 (중간 등록 시)</label>
+        <select class="select" id="sfCycleDay">${buildDayOfMonthOptionsHtml(editStudent?.cycleStartDay || 0, {
+          includeInherit: true,
+          inheritLabel: `레슨 기본 기준일 따름 (현재 매월 ${Number(getCurrentLesson()?.cycleStartDay || 1)}일)`,
+        })}</select>
+        <div class="inline-wrap" style="margin-top:4px;">
+          <button class="chip" data-sfday="0" type="button">레슨 기본</button>
+          ${[1, 5, 10, 15, 20, 25].map((d) => `<button class="chip" data-sfday="${d}" type="button">${d}일</button>`).join("")}
+        </div>
+        <span class="field-hint">예: 15일로 설정하면 이 수강생의 출석·약정 잔여 횟수가 매월 15일~다음달 14일 기준으로 자동 집계됩니다.</span>
       </div>
       <div class="field-row">
         <div class="field">
@@ -850,6 +877,9 @@ export function openStudentFormModal(editStudent = null) {
     `
   );
 
+  document.querySelectorAll("[data-sfday]").forEach((btn) => {
+    btn.onclick = () => { document.getElementById("sfCycleDay").value = btn.dataset.sfday; };
+  });
   document.getElementById("sfCancelBtn").onclick = closeModal;
   document.getElementById("sfSaveBtn").onclick = async () => {
     const lessonIds = Array.from(document.querySelectorAll("#sfLessonsList input[type=checkbox]:checked")).map((c) => c.value);
@@ -861,6 +891,7 @@ export function openStudentFormModal(editStudent = null) {
         level: document.getElementById("sfLevel").value,
         phone: document.getElementById("sfPhone").value,
         monthlyQuota: document.getElementById("sfQuota").value,
+        cycleStartDay: document.getElementById("sfCycleDay").value,
         status: document.getElementById("sfStatus").value,
         memo: document.getElementById("sfMemo").value,
         lessonIds,
@@ -966,6 +997,10 @@ export function openAdminCoachModal(editCoach = null) {
           <div class="field"><label for="acEH">기본 종료 시간</label><select class="select" id="acEH">${buildHourOptionsHtml(22, 7, 24)}</select></div>
         </div>
         <div class="field">
+          <label for="acCycleDay">초기 레슨 월 기준 시작일</label>
+          <select class="select" id="acCycleDay">${buildDayOfMonthOptionsHtml(1)}</select>
+        </div>
+        <div class="field">
           <label for="acPw">초기 비밀번호 (6자 이상) *</label>
           <input class="input" id="acPw" type="password" minlength="6" maxlength="64" placeholder="6자 이상 입력" />
         </div>
@@ -1008,6 +1043,7 @@ export function openAdminCoachModal(editCoach = null) {
           firstLessonTitle: document.getElementById("acLessonTitle").value.trim() || "저녁 레슨반",
           startHour: document.getElementById("acSH").value,
           endHour: document.getElementById("acEH").value,
+          cycleStartDay: document.getElementById("acCycleDay").value,
           password,
         });
       }
@@ -1111,7 +1147,7 @@ export function openSettingsModal() {
       ` : `
         <div class="detail-box">
           <div>로그인 계정: <strong>${esc(state.currentUser.name)}님 (수강생)</strong></div>
-          <div>담당 강사: <strong>${esc(lesson?.coachName || "-")} 강사</strong>${lesson?.clubName ? ` (${esc(lesson.clubName)})` : ""}</div>
+          <div>담당 강사: <strong>${esc(fmtCoachLabel(lesson?.coachName))}</strong>${lesson?.clubName ? ` (${esc(lesson.clubName)})` : ""}</div>
           <div>현재 레슨: <strong>${esc(lesson?.title || "-")}</strong></div>
           <div class="field-hint">PIN 변경이 필요한 경우 담당 강사님께 요청해 주세요.</div>
         </div>

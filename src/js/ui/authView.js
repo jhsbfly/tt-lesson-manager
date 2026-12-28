@@ -1,5 +1,5 @@
 import { getCoachLessons, state } from "../state.js";
-import { buildHourOptionsHtml, esc, pad, toast, unlockAudio } from "../utils.js";
+import { buildDayOfMonthOptionsHtml, buildHourOptionsHtml, esc, fmtCoachLabel, pad, toast, unlockAudio } from "../utils.js";
 import {
   loginCoach,
   loginStudent,
@@ -16,6 +16,7 @@ export function renderAuthView() {
   if (!hourSelectsInit) {
     document.getElementById("authFirstStartHour").innerHTML = buildHourOptionsHtml(18, 6, 22);
     document.getElementById("authFirstEndHour").innerHTML = buildHourOptionsHtml(22, 7, 24);
+    document.getElementById("authFirstCycleDay").innerHTML = buildDayOfMonthOptionsHtml(1);
     hourSelectsInit = true;
   }
 
@@ -116,7 +117,7 @@ export function renderAuthView() {
       }
       cSel.innerHTML = state.coaches
         .map((c) => {
-          const label = c.clubName ? `${c.name} 강사 (${c.clubName})` : `${c.name} 강사`;
+          const label = c.clubName ? `${fmtCoachLabel(c.name)} (${c.clubName})` : fmtCoachLabel(c.name);
           return `<option value="${esc(c.id)}" ${c.id === state.authSelectedCoachId ? "selected" : ""}>${esc(label)}</option>`;
         })
         .join("");
@@ -151,7 +152,7 @@ export function renderAuthView() {
     state.coaches
       .filter((c) => c.email)
       .map((c) => {
-        const label = c.clubName ? `${c.name} 강사 (${c.clubName})` : `${c.name} 강사`;
+        const label = c.clubName ? `${fmtCoachLabel(c.name)} (${c.clubName})` : fmtCoachLabel(c.name);
         return `<option value="${esc(c.id)}" ${c.id === prevCoachVal ? "selected" : ""}>${esc(label)}</option>`;
       })
       .join("");
@@ -273,6 +274,7 @@ export function bindAuthEvents() {
             firstLessonTitle: document.getElementById("authFirstLessonInput").value.trim() || "저녁 레슨반",
             startHour: document.getElementById("authFirstStartHour").value,
             endHour: document.getElementById("authFirstEndHour").value,
+            cycleStartDay: document.getElementById("authFirstCycleDay").value,
             password,
           });
           toast(`${name} 강사님, 레슨실이 개설되었습니다!`, "success");

@@ -1,5 +1,5 @@
 import { getCoachLessons, isSuperAdmin, state } from "../state.js";
-import { esc, getAvatarMeta, pad, toast } from "../utils.js";
+import { esc, fmtCoachLabel, getAvatarMeta, pad, toast } from "../utils.js";
 import { adminArchiveLesson, adminDeleteCoach, sendCoachPasswordReset } from "../actions.js";
 import { openAdminCoachModal } from "./modals.js";
 
@@ -44,7 +44,7 @@ export function renderAdminView() {
               .map(
                 (l) => `
                 <div class="inline-row" style="justify-content:space-between; background:var(--surface-soft); border:1px solid var(--border); padding:6px 9px; border-radius:9px; font-size:12.5px;">
-                  <span><strong>${esc(l.title)}</strong> <span class="field-hint tabular">(${pad(l.startHour)}~${pad(l.endHour)}시${l.weekdaysLabel ? ` · ${esc(l.weekdaysLabel)}` : ""})</span></span>
+                  <span><strong>${esc(l.title)}</strong> <span class="field-hint tabular">(${pad(l.startHour)}~${pad(l.endHour)}시${l.weekdaysLabel ? ` · ${esc(l.weekdaysLabel)}` : ""}${Number(l.cycleStartDay || 1) > 1 ? ` · 매월 ${l.cycleStartDay}일 기준` : ""})</span></span>
                   <button class="btn btn-xs btn-rose" data-adm-del-lesson="${esc(l.id)}" type="button">레슨 삭제</button>
                 </div>
               `
@@ -59,7 +59,7 @@ export function renderAdminView() {
               <div class="avatar-head">
                 <span class="avatar-circle" style="background:${av.bg}; color:${av.fg};">${esc(av.initial)}</span>
                 <div>
-                  <span class="student-name">${esc(c.name)} 강사</span>
+                  <span class="student-name">${esc(fmtCoachLabel(c.name))}</span>
                   ${c.clubName ? `<span class="badge badge-slate" style="margin-left:6px;">${esc(c.clubName)}</span>` : ""}
                   <div class="field-hint" style="margin-top:2px;">📧 ${esc(c.email || "구버전 계정(이메일 미등록)")}</div>
                 </div>

@@ -18,7 +18,10 @@ import {
   fmtClock,
   fmtHMS,
   genId,
+  fmtCoachLabel,
+  getCurrentCycleRange,
   getDayKo,
+  getEffectiveCycleStartDay,
   getLogType,
   hideVisualFlashAlert,
   isBlockCancelLog,
@@ -103,8 +106,19 @@ export function selectLesson(lessonId, { updateUrl = true } = {}) {
 export function switchTab(tab) {
   if (tab === "students" && !isCoach()) return;
   state.activeTab = tab;
-  if (tab === "calendar" || tab === "students") {
+  if (tab === "calendar") {
+    const lesson = getCurrentLesson();
+    const effDay = isCoach()
+      ? Number(lesson?.cycleStartDay || 1)
+      : getEffectiveCycleStartDay(state.currentUser, lesson);
+    if (effDay > 1) {
+      state.calPeriodMode = "cycle";
+      const curCycle = getCurrentCycleRange(effDay);
+      state.selectedMonth = curCycle.anchorMonth;
+    }
     subscribeMonthLogs(state.currentLessonId, state.selectedMonth);
+  } else if (tab === "students") {
+    subscribeMonthLogs(state.currentLessonId, localDateStr().slice(0, 7));
   } else {
     unsubscribeMonthLogs();
   }
@@ -194,7 +208,7 @@ export async function updateSuperAdminProfile({ name, newPassword }) {
   triggerRender();
 }
 
-export async function adminCreateCoach({ name, email, clubName, firstLessonTitle, startHour, endHour, password }) {
+export async function adminCreateCoach({ name, email, clubName, firstLessonTitle, startHour, endHour, cycleStartDay = 1, password }) {
   if (!isSuperAdmin()) return;
   const cleanName = name.trim();
   const cleanEmail = email.trim().toLowerCase();
@@ -230,6 +244,7 @@ export async function adminCreateCoach({ name, email, clubName, firstLessonTitle
     title: (firstLessonTitle || "기본 레슨반").trim(),
     startHour: sh,
     endHour: eh,
+    cycleStartDay: Math.max(1, Math.min(31, Number(cycleStartDay) || 1)),
     weekdaysLabel: "월~금",
     description: "",
     isActive: true,
@@ -299,7 +314,7 @@ export async function adminArchiveLesson(lessonId) {
 }
 
 /* ===================== Coach Auth (Email + Password) & Student Auth (Name + PIN) ===================== */
-export async function registerCoach({ name, email, clubName, firstLessonTitle, startHour, endHour, password }) {
+export async function registerCoach({ name, email, clubName, firstLessonTitle, startHour, endHour, cycleStartDay = 1, password }) {
   const cleanName = name.trim();
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanName) throw new Error("강사 이름을 입력해 주세요.");
@@ -329,6 +344,7 @@ export async function registerCoach({ name, email, clubName, firstLessonTitle, s
     title: firstLessonTitle || "기본 레슨반",
     startHour: sh,
     endHour: eh,
+    cycleStartDay: Math.max(1, Math.min(31, Number(cycleStartDay) || 1)),
     weekdaysLabel: "월~금",
     description: "",
     isActive: true,
@@ -419,6 +435,7 @@ export async function registerStudent({ lessonId, name, phone, level, pin }) {
     level: level || "",
     lessonIds: [lesson.id],
     monthlyQuota: 0,
+    cycleStartDay: 0,
     memo: "",
     status: "active",
     createdAt: Date.now(),
@@ -469,7 +486,7 @@ export async function loginStudent({ lessonId, name, pin }) {
 }
 
 /* ===================== Lesson (Class) Management ===================== */
-export async function createNewLesson({ title, startHour, endHour, weekdaysLabel, description }) {
+export async function createNewLesson({ title, startHour, endHour, cycleStartDay = 1, weekdaysLabel, description }) {
   if (!isCoach()) return;
   const coach = getCurrentCoach();
   const sh = Math.max(6, Math.min(22, Number(startHour) || 18));
@@ -485,6 +502,7 @@ export async function createNewLesson({ title, startHour, endHour, weekdaysLabel
     title: title.trim(),
     startHour: sh,
     endHour: eh,
+    cycleStartDay: Math.max(1, Math.min(31, Number(cycleStartDay) || 1)),
     weekdaysLabel: (weekdaysLabel || "").trim(),
     description: (description || "").trim(),
     isActive: true,
@@ -549,7 +567,7 @@ export async function updateCoachProfile({ name, clubName, newPassword }) {
 }
 
 /* ===================== Student Management (Coach CRUD) ===================== */
-export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, monthlyQuota, memo, status, pin }) {
+export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, monthlyQuota, cycleStartDay = 0, memo, status, pin }) {
   if (!isCoach()) return;
   const cleanName = name.trim();
   if (!cleanName) throw new Error("수강생 이름을 입력해 주세요.");
@@ -568,6 +586,7 @@ export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, 
       level: (level || "").trim(),
       lessonIds: Array.isArray(lessonIds) && lessonIds.length ? lessonIds : [state.currentLessonId].filter(Boolean),
       monthlyQuota: Math.max(0, Number(monthlyQuota) || 0),
+      cycleStartDay: Math.max(0, Math.min(31, Number(cycleStartDay) || 0)),
       memo: (memo || "").trim(),
       status: status === "paused" ? "paused" : "active",
       createdAt: Date.now(),
@@ -587,6 +606,7 @@ export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, 
       level: (level || "").trim(),
       lessonIds: Array.isArray(lessonIds) ? lessonIds : existing.lessonIds || [],
       monthlyQuota: Math.max(0, Number(monthlyQuota) || 0),
+      cycleStartDay: Math.max(0, Math.min(31, Number(cycleStartDay) || 0)),
       memo: (memo || "").trim(),
       status: status === "paused" ? "paused" : "active",
     };
@@ -1235,7 +1255,7 @@ export async function copyTodayNotice() {
   const clubPrefix = lesson?.clubName ? `${lesson.clubName} · ` : "";
   const lines = [
     `[${clubPrefix}${lesson?.title || "탁구 레슨"}] ${state.selectedDate} (${getDayKo(state.selectedDate)}) 현황`,
-    `담당 ${lesson?.coachName || "강사"} · 운영 ${pad(lesson?.startHour ?? 18)}:00~${pad(lesson?.endHour ?? 22)}:00`,
+    `담당 ${fmtCoachLabel(lesson?.coachName)} · 운영 ${pad(lesson?.startHour ?? 18)}:00~${pad(lesson?.endHour ?? 22)}:00`,
   ];
   if (isDayCancelled()) lines.push(`🚫 전체 결강(휴강): ${state.dayStatus.reason || "강사 사정"}`);
   if (lesson?.delayNotice) lines.push(`📢 공지: ${lesson.delayNotice}`);
@@ -1265,7 +1285,7 @@ export async function copyTodayNotice() {
   toast((await copyText(lines.join("\n"))) ? "카톡 현황 문구 복사 완료!" : "복사 실패", "success");
 }
 
-export async function copyMonthlyNotice(scopedLogs) {
+export async function copyMonthlyNotice(scopedLogs, periodLabel = "") {
   const lesson = getCurrentLesson();
   const map = {};
   const dayCxls = new Set();
@@ -1284,7 +1304,7 @@ export async function copyMonthlyNotice(scopedLogs) {
     } else if (rType === "absent") map[k].abs++;
     else if (rType === "cancel") map[k].cxl++;
   }
-  const lines = [`[${lesson?.title || "탁구 레슨"}] ${state.selectedMonth} 월간 레슨 집계`];
+  const lines = [`[${lesson?.title || "탁구 레슨"}] ${periodLabel || state.selectedMonth} 레슨 집계`];
   if (dayCxls.size > 0) lines.push(`🚫 전체 결강일: ${Array.from(dayCxls).sort().join(", ")}`);
   Object.entries(map)
     .sort((a, b) => b[1].times - a[1].times)
@@ -1297,7 +1317,7 @@ export async function copyMonthlyNotice(scopedLogs) {
   toast((await copyText(lines.join("\n"))) ? "월간 요약 복사 완료!" : "복사 실패", "success");
 }
 
-export function downloadMonthlyCsv(scopedLogs) {
+export function downloadMonthlyCsv(scopedLogs, periodTag = "") {
   const lesson = getCurrentLesson();
   const logs = [...scopedLogs].sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
   const head = ["날짜", "요일", "레슨명", "구분", "수강생", "담당강사", "예약시각", "실제시작", "실제종료", "타임", "기준분", "실제분", "지각", "사유/메모"];
@@ -1327,6 +1347,6 @@ export function downloadMonthlyCsv(scopedLogs) {
         .join(",")
     );
   }
-  downloadFile("\uFEFF" + rows.join("\r\n"), `탁구레슨_${lesson?.title || "기록"}_${state.selectedMonth}.csv`, "text/csv;charset=utf-8");
+  downloadFile("\uFEFF" + rows.join("\r\n"), `탁구레슨_${lesson?.title || "기록"}_${periodTag || state.selectedMonth}.csv`, "text/csv;charset=utf-8");
   toast("월간 CSV 다운로드 완료", "success");
 }

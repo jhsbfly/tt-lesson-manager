@@ -1,4 +1,4 @@
-const CACHE_NAME = "tt-lesson-live-v4-3";
+const CACHE_NAME = "tt-lesson-live-v4-4";
 const PRECACHE_URLS = [
   "/",
   "/index.html",

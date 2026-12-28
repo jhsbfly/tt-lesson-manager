@@ -120,6 +120,10 @@
                 <select class="select" id="authFirstEndHour"></select>
               </div>
             </div>
+            <div class="field">
+              <label for="authFirstCycleDay">월 레슨 기준 시작일 (1일 또는 10일·15일 등)</label>
+              <select class="select" id="authFirstCycleDay"></select>
+            </div>
           </div>
 
           <div class="hidden field-row" id="authStudentSignupFields">
@@ -383,13 +387,28 @@
           <div class="card card-elevated">
             <div class="toolbar">
               <div class="date-nav">
-                <button class="btn btn-sm" id="prevMonthBtn" type="button">◀ 이전 달</button>
-                <strong class="tabular" id="monthLabel" style="font-size:17px; padding:0 6px;">-</strong>
-                <button class="btn btn-sm" id="thisMonthBtn" type="button">이번 달</button>
-                <button class="btn btn-sm" id="nextMonthBtn" type="button">다음 달 ▶</button>
+                <button class="btn btn-sm" id="prevMonthBtn" type="button">◀ 이전</button>
+                <strong class="tabular" id="monthLabel" style="font-size:16.5px; padding:0 6px;">-</strong>
+                <button class="btn btn-sm" id="thisMonthBtn" type="button">현재</button>
+                <button class="btn btn-sm" id="nextMonthBtn" type="button">다음 ▶</button>
               </div>
               <div class="inline-wrap" id="calActionTools"></div>
             </div>
+
+            <!-- Period Mode Toggle: Calendar Month vs Cycle Start Day (e.g. 10일 / 15일) -->
+            <div class="cycle-controls-bar">
+              <div class="seg-tabs period-seg">
+                <button class="seg-tab active" id="calModeMonthBtn" type="button">월별 (1일~말일)</button>
+                <button class="seg-tab" id="calModeCycleBtn" type="button">기준일 주기</button>
+              </div>
+              <div class="inline-row hidden" id="calCycleDayWrap">
+                <select class="select filter-sel" id="calCycleDaySelect" title="집계 기준 시작일"></select>
+              </div>
+              <span class="field-hint tabular" id="calPeriodHint"></span>
+            </div>
+
+            <!-- Student / Filtered-Student Cycle Progress Summary -->
+            <div class="cycle-banner hidden" id="calCycleSummaryBanner"></div>
 
             <div class="quick-bar hidden" id="instCalFilters">
               <select class="select filter-sel" id="calStudentFilter">
@@ -403,7 +422,7 @@
               </select>
               <div class="seg-tabs mini-seg">
                 <button class="seg-tab active" id="calViewGridBtn" type="button">달력 보기</button>
-                <button class="seg-tab" id="calViewStatsBtn" type="button">월간 집계</button>
+                <button class="seg-tab" id="calViewStatsBtn" type="button">기간 집계</button>
               </div>
             </div>
 

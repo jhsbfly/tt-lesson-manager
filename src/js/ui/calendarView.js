@@ -1,21 +1,82 @@
-import { isCoach, isSuperAdmin, state } from "../state.js";
-import { esc, getDayKo, getLogType, isBlockCancelLog, localDateStr, localMonthStr, pad, shiftMonth } from "../utils.js";
+import { getCurrentLesson, isCoach, isSuperAdmin, state } from "../state.js";
+import {
+  addDays,
+  buildDayOfMonthOptionsHtml,
+  daysBetween,
+  esc,
+  getCurrentCycleRange,
+  getCycleRangeForAnchor,
+  getDayKo,
+  getEffectiveCycleStartDay,
+  getLogType,
+  isBlockCancelLog,
+  localDateStr,
+  localMonthStr,
+  pad,
+  parseDate,
+  shiftMonth,
+} from "../utils.js";
 import { subscribeMonthLogs } from "../storage.js";
 import { copyMonthlyNotice, downloadMonthlyCsv, removeLog } from "../actions.js";
 import { openManualLogModal } from "./modals.js";
 
-export function getScopedMonthLogs() {
+function resolveCalendarPeriod() {
+  const coach = isCoach();
+  const lesson = getCurrentLesson();
+  const lessonStartDay = Math.max(1, Math.min(31, Number(lesson?.cycleStartDay || 1)));
+
+  let targetStudent = null;
+  if (!coach) {
+    targetStudent = state.currentUser;
+  } else {
+    const stFilter = document.getElementById("calStudentFilter")?.value || "all";
+    if (stFilter !== "all") {
+      targetStudent = state.students.find((s) => s.name === stFilter) || null;
+    }
+  }
+
+  let effectiveStartDay = 1;
+  let sourceLabel = "매월 1일";
+
+  if (state.calPeriodMode === "cycle") {
+    if (coach && Number(state.calCustomStartDay) >= 1 && Number(state.calCustomStartDay) <= 31) {
+      effectiveStartDay = Number(state.calCustomStartDay);
+      sourceLabel = `직접 지정 (${effectiveStartDay}일 기준)`;
+    } else if (targetStudent && Number(targetStudent.cycleStartDay || 0) >= 1) {
+      effectiveStartDay = Number(targetStudent.cycleStartDay);
+      sourceLabel = `${targetStudent.name}님 개별 기준 (${effectiveStartDay}일)`;
+    } else {
+      effectiveStartDay = lessonStartDay;
+      sourceLabel = `레슨 기준 (${lessonStartDay}일)`;
+    }
+  }
+
+  const range = getCycleRangeForAnchor(state.selectedMonth, effectiveStartDay);
+  return {
+    ...range,
+    mode: state.calPeriodMode,
+    effectiveStartDay,
+    lessonStartDay,
+    sourceLabel,
+    targetStudent,
+  };
+}
+
+export function getScopedPeriodLogs(period = resolveCalendarPeriod()) {
   const all = state.monthLogs || [];
+  const inRange = all.filter((l) => l && l.date >= period.startDate && l.date <= period.endDate);
+
   if (!isCoach()) {
-    return all.filter((l) => {
+    return inRange.filter((l) => {
       const rType = getLogType(l);
       if (rType === "cancel" && l.cancelScope === "day") return true;
       return (l.studentId && l.studentId === state.currentUser.id) || l.studentName === state.currentUser.name;
     });
   }
+
   const stFilter = document.getElementById("calStudentFilter")?.value || "all";
   const tyFilter = document.getElementById("calTypeFilter")?.value || "all";
-  return all.filter((l) => {
+  return inRange.filter((l) => {
     const rType = getLogType(l);
     if (tyFilter !== "all" && rType !== tyFilter) return false;
     if (stFilter !== "all") {
@@ -29,18 +90,9 @@ export function getScopedMonthLogs() {
 export function renderCalendarView() {
   if (!state.currentUser || isSuperAdmin()) return;
   const coach = isCoach();
-  const [y, m] = state.selectedMonth.split("-").map(Number);
-  document.getElementById("monthLabel").textContent = `${y}년 ${m}월`;
+  const lesson = getCurrentLesson();
 
-  const actTools = document.getElementById("calActionTools");
-  actTools.innerHTML = coach
-    ? `<button class="btn btn-sm btn-sky" id="copyMonthBtn" type="button">카톡 월간 요약</button>
-       <button class="btn btn-sm" id="csvMonthBtn" type="button">CSV 다운로드</button>`
-    : `<span class="badge badge-teal">${esc(state.currentUser.name)}님 전용 달력 (출석·결석·결강)</span>`;
-
-  document.getElementById("copyMonthBtn")?.addEventListener("click", () => copyMonthlyNotice(getScopedMonthLogs()));
-  document.getElementById("csvMonthBtn")?.addEventListener("click", () => downloadMonthlyCsv(getScopedMonthLogs()));
-
+  // Populate student filter dropdown first so resolveCalendarPeriod reads accurate value
   if (coach) {
     const sel = document.getElementById("calStudentFilter");
     const prev = sel.value || "all";
@@ -53,10 +105,96 @@ export function renderCalendarView() {
     const sorted = Array.from(names).sort((a, b) => a.localeCompare(b, "ko"));
     sel.innerHTML =
       `<option value="all">전체 수강생 (${sorted.length}명)</option>` +
-      sorted.map((n) => `<option value="${esc(n)}" ${n === prev ? "selected" : ""}>${esc(n)}</option>`).join("");
+      sorted
+        .map((n) => {
+          const stObj = state.students.find((s) => s.name === n);
+          const dayNote = Number(stObj?.cycleStartDay || 0) >= 1 ? ` · 매월 ${stObj.cycleStartDay}일` : "";
+          return `<option value="${esc(n)}" ${n === prev ? "selected" : ""}>${esc(n)}${esc(dayNote)}</option>`;
+        })
+        .join("");
   }
 
-  const logs = getScopedMonthLogs();
+  const period = resolveCalendarPeriod();
+  const isCycle = period.mode === "cycle";
+
+  // Header period label & navigation labels
+  document.getElementById("monthLabel").textContent = isCycle
+    ? period.label
+    : `${period.anchorMonth.split("-")[0]}년 ${Number(period.anchorMonth.split("-")[1])}월`;
+  document.getElementById("prevMonthBtn").textContent = isCycle ? "◀ 이전 회차" : "◀ 이전 달";
+  document.getElementById("thisMonthBtn").textContent = isCycle ? "현재 회차" : "이번 달";
+  document.getElementById("nextMonthBtn").textContent = isCycle ? "다음 회차 ▶" : "다음 달 ▶";
+
+  // Period mode buttons & coach start-day selector
+  document.getElementById("calModeMonthBtn").classList.toggle("active", !isCycle);
+  const cycleBtn = document.getElementById("calModeCycleBtn");
+  cycleBtn.classList.toggle("active", isCycle);
+  cycleBtn.textContent = isCycle ? `기준일 주기 (${period.effectiveStartDay}일)` : "기준일 주기";
+
+  const cycleDayWrap = document.getElementById("calCycleDayWrap");
+  const showCoachDayPicker = coach && isCycle;
+  cycleDayWrap.classList.toggle("hidden", !showCoachDayPicker);
+  if (showCoachDayPicker) {
+    const daySel = document.getElementById("calCycleDaySelect");
+    const autoLabel = period.targetStudent && Number(period.targetStudent.cycleStartDay || 0) >= 1
+      ? `자동 (${period.targetStudent.name} ${period.targetStudent.cycleStartDay}일)`
+      : `자동 (레슨 기준 ${period.lessonStartDay}일)`;
+    daySel.innerHTML = buildDayOfMonthOptionsHtml(state.calCustomStartDay, {
+      includeInherit: true,
+      inheritLabel: autoLabel,
+    });
+  }
+
+  document.getElementById("calPeriodHint").textContent =
+    `${period.startDate} ~ ${period.endDate} · ${isCycle ? period.sourceLabel : "달력 월별"}`;
+
+  // Action tools
+  const actTools = document.getElementById("calActionTools");
+  actTools.innerHTML = coach
+    ? `<button class="btn btn-sm btn-sky" id="copyMonthBtn" type="button">카톡 기간 요약</button>
+       <button class="btn btn-sm" id="csvMonthBtn" type="button">CSV 다운로드</button>`
+    : `<span class="badge badge-teal">${esc(state.currentUser.name)}님 전용 달력</span>`;
+
+  const logs = getScopedPeriodLogs(period);
+  const periodTag = isCycle ? `${period.startDate}_${period.endDate}` : period.anchorMonth;
+  document.getElementById("copyMonthBtn")?.addEventListener("click", () => copyMonthlyNotice(logs, `${period.startDate} ~ ${period.endDate}`));
+  document.getElementById("csvMonthBtn")?.addEventListener("click", () => downloadMonthlyCsv(logs, periodTag));
+
+  // Cycle progress summary banner (for Student, or when Coach filters a specific student)
+  const bannerEl = document.getElementById("calCycleSummaryBanner");
+  const focusStudent = period.targetStudent;
+  if (focusStudent) {
+    const effDay = getEffectiveCycleStartDay(focusStudent, lesson);
+    const doneCnt = logs.filter((l) => getLogType(l) === "lesson").length;
+    const absCnt = logs.filter((l) => getLogType(l) === "absent").length;
+    const quota = Number(focusStudent.monthlyQuota || 0);
+    const remain = quota > 0 ? Math.max(0, quota - doneCnt) : 0;
+    const pct = quota > 0 ? Math.min(100, Math.round((doneCnt / quota) * 100)) : 0;
+    const todayStr = localDateStr();
+    const isCurrentPeriod = todayStr >= period.startDate && todayStr <= period.endDate;
+    const dLeft = isCurrentPeriod ? daysBetween(todayStr, period.endDate) : null;
+    const dayOrigin = Number(focusStudent.cycleStartDay || 0) >= 1 ? "개별 기준일" : "레슨 기준일";
+
+    bannerEl.innerHTML = `
+      <div class="cycle-banner-top">
+        <div>
+          <strong>📌 ${esc(focusStudent.name)}님 ${isCycle ? "회차" : "월별"} 현황</strong>
+          <span class="badge badge-teal" style="margin-left:6px;">매월 ${effDay}일 (${dayOrigin})</span>
+          ${dLeft !== null ? `<span class="badge ${dLeft <= 3 ? "badge-renew" : "badge-sky"}" style="margin-left:4px;">${dLeft === 0 ? "오늘 마감" : `마감 D-${dLeft}`}</span>` : ""}
+        </div>
+        <span class="tabular" style="font-size:13px; font-weight:800;">
+          완료 ${doneCnt}회${quota > 0 ? ` / 약정 ${quota}회 (잔여 ${remain}회)` : ""}${absCnt > 0 ? ` · 결석 ${absCnt}회` : ""}
+        </span>
+      </div>
+      <div class="field-hint tabular">조회 기간: ${period.startDate} ~ ${period.endDate}</div>
+      ${quota > 0 ? `<div class="quota-bar" style="margin-top:4px;"><div class="quota-fill" style="width:${pct}%;"></div></div>` : ""}
+    `;
+    bannerEl.classList.remove("hidden");
+  } else {
+    bannerEl.classList.add("hidden");
+  }
+
+  // Group logs by date
   const byDate = {};
   for (const l of logs) {
     if (!byDate[l.date]) byDate[l.date] = [];
@@ -90,27 +228,40 @@ export function renderCalendarView() {
   document.getElementById("calStatsTableWrap").classList.toggle("hidden", showGrid);
 
   if (!showGrid) {
-    renderMonthlyStatsTable(logs);
+    renderMonthlyStatsTable(logs, period);
     return;
   }
 
-  if (!state.calSelectedDate.startsWith(state.selectedMonth)) {
-    const today = localDateStr();
-    state.calSelectedDate = today.startsWith(state.selectedMonth) ? today : `${state.selectedMonth}-01`;
+  // Keep selected date inside [startDate, endDate]
+  const todayStr = localDateStr();
+  if (state.calSelectedDate < period.startDate || state.calSelectedDate > period.endDate) {
+    state.calSelectedDate =
+      todayStr >= period.startDate && todayStr <= period.endDate ? todayStr : period.startDate;
   }
 
-  const firstDay = new Date(y, m - 1, 1);
-  const lastDate = new Date(y, m, 0).getDate();
-  const startDow = firstDay.getDay();
-  const todayStr = localDateStr();
+  // Build continuous Sunday-to-Saturday calendar grid spanning [period.startDate, period.endDate]
+  const startDt = parseDate(period.startDate);
+  const endDt = parseDate(period.endDate);
+  const gridStartStr = addDays(period.startDate, -startDt.getDay());
+  const gridEndStr = addDays(period.endDate, 6 - endDt.getDay());
 
   const cells = [];
-  for (let i = 0; i < startDow; i++) cells.push(`<div class="cal-cell empty"></div>`);
+  let cursor = gridStartStr;
+  let guard = 0;
+  while (cursor <= gridEndStr && guard < 49) {
+    guard++;
+    const inPeriod = cursor >= period.startDate && cursor <= period.endDate;
+    const dow = parseDate(cursor).getDay();
+    const dayNum = Number(cursor.slice(8, 10));
+    const monNum = Number(cursor.slice(5, 7));
 
-  for (let d = 1; d <= lastDate; d++) {
-    const dStr = `${state.selectedMonth}-${pad(d)}`;
-    const dow = (startDow + d - 1) % 7;
-    const dLogs = byDate[dStr] || [];
+    if (!inPeriod && !isCycle) {
+      cells.push(`<div class="cal-cell empty"></div>`);
+      cursor = addDays(cursor, 1);
+      continue;
+    }
+
+    const dLogs = inPeriod ? byDate[cursor] || [] : [];
     const hasDayCxl = dLogs.some((l) => getLogType(l) === "cancel" && l.cancelScope === "day");
     const lCnt = dLogs.filter((l) => getLogType(l) === "lesson").length;
     const aCnt = dLogs.filter((l) => getLogType(l) === "absent").length;
@@ -118,14 +269,18 @@ export function renderCalendarView() {
 
     const cls = ["cal-cell"];
     if (coach) cls.push("inst");
-    if (dStr === todayStr) cls.push("is-today");
-    if (dStr === state.calSelectedDate) cls.push("is-selected");
+    if (!inPeriod) cls.push("is-out-range");
+    if (cursor === todayStr) cls.push("is-today");
+    if (inPeriod && cursor === state.calSelectedDate) cls.push("is-selected");
     if (hasDayCxl) cls.push("has-day-cancel");
 
     const numCls = dow === 0 ? "sun" : dow === 6 ? "sat" : "";
+    const showMonthPrefix = isCycle && (cursor === period.startDate || dayNum === 1);
+    const numLabel = showMonthPrefix ? `${monNum}/${dayNum}` : `${dayNum}`;
+
     let tagsHtml = "";
     let miniDots = "";
-    if (dLogs.length > 0) {
+    if (inPeriod && dLogs.length > 0) {
       const tagList = [];
       if (hasDayCxl) tagList.push(`<div class="cal-tag cancel">🚫 전체 결강</div>`);
       if (coach) {
@@ -146,22 +301,24 @@ export function renderCalendarView() {
       miniDots = `<div class="cal-dots-mini">${dots.join("")}</div>`;
     }
 
+    const startPill = isCycle && cursor === period.startDate ? `<span class="cal-start-pill">시작</span>` : "";
     const badgeCount = hasDayCxl
       ? `<span class="cal-count cancel">결강</span>`
       : dLogs.length > 0
       ? `<span class="cal-count ${coach ? "inst" : ""}">${dLogs.length}</span>`
-      : "";
+      : startPill;
 
     cells.push(`
-      <button class="${cls.join(" ")}" type="button" data-caldate="${dStr}">
+      <button class="${cls.join(" ")}" type="button" ${inPeriod ? `data-caldate="${cursor}"` : "disabled"}>
         <div class="cal-day-top">
-          <span class="cal-num ${numCls}">${d}</span>
+          <span class="cal-num ${numCls}">${numLabel}</span>
           ${badgeCount}
         </div>
         ${tagsHtml}
         ${miniDots}
       </button>
     `);
+    cursor = addDays(cursor, 1);
   }
 
   document.getElementById("calDaysGrid").innerHTML = cells.join("");
@@ -219,8 +376,9 @@ function renderCalendarDayDetail(dayLogs) {
     .join("");
 }
 
-function renderMonthlyStatsTable(logs) {
+function renderMonthlyStatsTable(logs, period) {
   const wrap = document.getElementById("calStatsTableWrap");
+  const lesson = getCurrentLesson();
   const map = {};
   const dayCancelDates = new Set();
 
@@ -232,7 +390,22 @@ function renderMonthlyStatsTable(logs) {
     }
     if (isBlockCancelLog(l)) continue;
     const k = l.studentName || "현장 레슨";
-    if (!map[k]) map[k] = { name: k, days: new Set(), count: 0, times: 0, mins: 0, lates: 0, absents: 0, cancels: 0 };
+    if (!map[k]) {
+      const stObj = state.students.find((s) => s.name === k);
+      map[k] = {
+        name: k,
+        startDay: getEffectiveCycleStartDay(stObj, lesson),
+        isCustomDay: Number(stObj?.cycleStartDay || 0) >= 1,
+        quota: Number(stObj?.monthlyQuota || 0),
+        days: new Set(),
+        count: 0,
+        times: 0,
+        mins: 0,
+        lates: 0,
+        absents: 0,
+        cancels: 0,
+      };
+    }
     if (rType === "lesson") {
       map[k].days.add(l.date);
       map[k].count += 1;
@@ -246,42 +419,52 @@ function renderMonthlyStatsTable(logs) {
     }
   }
   const list = Object.values(map).sort((a, b) => b.times - a.times || a.name.localeCompare(b.name, "ko"));
+  const rangeNote = `<div class="field-hint tabular" style="margin-top:8px;">집계 기간: <strong>${period.startDate} ~ ${period.endDate}</strong> (${period.mode === "cycle" ? period.sourceLabel : "달력 월별"})</div>`;
   const dayCxlHtml =
     dayCancelDates.size > 0
-      ? `<div class="detail-box cancel" style="margin-top:10px;"><strong>🚫 이 달의 전체 결강일 (${dayCancelDates.size}일):</strong> ${Array.from(dayCancelDates).sort().join(", ")}</div>`
+      ? `<div class="detail-box cancel" style="margin-top:10px;"><strong>🚫 기간 내 전체 결강일 (${dayCancelDates.size}일):</strong> ${Array.from(dayCancelDates).sort().join(", ")}</div>`
       : "";
 
   if (list.length === 0) {
-    wrap.innerHTML = `${dayCxlHtml}<div style="text-align:center; padding:24px; color:var(--text-light); font-size:13.5px;">해당 월의 집계 대상 기록이 없습니다.</div>`;
+    wrap.innerHTML = `${rangeNote}${dayCxlHtml}<div style="text-align:center; padding:24px; color:var(--text-light); font-size:13.5px;">해당 기간의 집계 대상 기록이 없습니다.</div>`;
     return;
   }
 
-  wrap.innerHTML = `${dayCxlHtml}
+  wrap.innerHTML = `${rangeNote}${dayCxlHtml}
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>수강생</th><th class="num">출석일</th><th class="num">완료</th><th class="num">총 타임</th>
+            <th>수강생</th><th>기준일</th><th class="num">출석일</th><th class="num">완료/약정</th><th class="num">총 타임</th>
             <th class="num">기준 시간</th><th class="num">지각</th><th class="num">결석</th><th class="num">결강</th><th>출석 날짜</th>
           </tr>
         </thead>
         <tbody>
           ${list
-            .map(
-              (s) => `
+            .map((s) => {
+              const quotaTxt = s.quota > 0 ? `${s.count}/${s.quota}회` : `${s.count}회`;
+              const dayBadge = s.isCustomDay
+                ? `<span class="badge badge-teal">개별 ${s.startDay}일</span>`
+                : `<span class="badge badge-slate">${s.startDay}일</span>`;
+              const dateList = Array.from(s.days)
+                .sort()
+                .map((d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`)
+                .join(", ");
+              return `
               <tr>
                 <td><strong>${esc(s.name)}</strong></td>
+                <td>${dayBadge}</td>
                 <td class="num tabular">${s.days.size}일</td>
-                <td class="num tabular">${s.count}회</td>
+                <td class="num tabular">${quotaTxt}</td>
                 <td class="num tabular">${s.times}타임</td>
                 <td class="num tabular">${s.mins}분</td>
                 <td class="num tabular">${s.lates > 0 ? `<span class="badge badge-amber">${s.lates}</span>` : "0"}</td>
                 <td class="num tabular">${s.absents > 0 ? `<span class="badge badge-rose">${s.absents}</span>` : "0"}</td>
                 <td class="num tabular">${s.cancels > 0 ? `<span class="badge badge-violet">${s.cancels}</span>` : "0"}</td>
-                <td class="tabular" style="font-size:11.5px; color:var(--text-light);">${Array.from(s.days).sort().map((d) => d.slice(8) + "일").join(", ")}</td>
+                <td class="tabular" style="font-size:11.5px; color:var(--text-light);">${dateList}</td>
               </tr>
-            `
-            )
+            `;
+            })
             .join("")}
         </tbody>
       </table>
@@ -299,11 +482,47 @@ export function bindCalendarEvents() {
     subscribeMonthLogs(state.currentLessonId, state.selectedMonth);
   };
   document.getElementById("thisMonthBtn").onclick = () => {
-    state.selectedMonth = localMonthStr();
+    const period = resolveCalendarPeriod();
+    if (state.calPeriodMode === "cycle") {
+      const cur = getCurrentCycleRange(period.effectiveStartDay);
+      state.selectedMonth = cur.anchorMonth;
+    } else {
+      state.selectedMonth = localMonthStr();
+    }
     state.calSelectedDate = localDateStr();
     subscribeMonthLogs(state.currentLessonId, state.selectedMonth);
   };
-  document.getElementById("calStudentFilter").onchange = renderCalendarView;
+
+  document.getElementById("calModeMonthBtn").onclick = () => {
+    state.calPeriodMode = "month";
+    renderCalendarView();
+  };
+  document.getElementById("calModeCycleBtn").onclick = () => {
+    state.calPeriodMode = "cycle";
+    const period = resolveCalendarPeriod();
+    const cur = getCurrentCycleRange(period.effectiveStartDay);
+    state.selectedMonth = cur.anchorMonth;
+    subscribeMonthLogs(state.currentLessonId, state.selectedMonth);
+  };
+  document.getElementById("calCycleDaySelect").onchange = (e) => {
+    state.calCustomStartDay = Number(e.target.value) || 0;
+    const period = resolveCalendarPeriod();
+    const cur = getCurrentCycleRange(period.effectiveStartDay);
+    state.selectedMonth = cur.anchorMonth;
+    subscribeMonthLogs(state.currentLessonId, state.selectedMonth);
+  };
+
+  document.getElementById("calStudentFilter").onchange = () => {
+    state.calCustomStartDay = 0;
+    if (state.calPeriodMode === "cycle") {
+      const period = resolveCalendarPeriod();
+      const cur = getCurrentCycleRange(period.effectiveStartDay);
+      state.selectedMonth = cur.anchorMonth;
+      subscribeMonthLogs(state.currentLessonId, state.selectedMonth);
+    } else {
+      renderCalendarView();
+    }
+  };
   document.getElementById("calTypeFilter").onchange = renderCalendarView;
   document.getElementById("calViewGridBtn").onclick = () => { state.calView = "grid"; renderCalendarView(); };
   document.getElementById("calViewStatsBtn").onclick = () => { state.calView = "stats"; renderCalendarView(); };
