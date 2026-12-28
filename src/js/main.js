@@ -1,3 +1,4 @@
+
 import { getCurrentLesson, isCoach, isSuperAdmin, state } from "./state.js";
 import {
   addDays,
@@ -10,6 +11,9 @@ import {
   toast,
   unlockAudio,
 } from "./utils.js";
+import { initInAppEscape } from "./inAppEscape.js";
+import { canTriggerInstallUI, initPWA, setPwaStateCallback, triggerPwaInstall } from "./pwa.js";
+import { checkRealtimePushTriggers, disableWebPush, enableWebPush, getPushStatus } from "./pushNotifications.js";
 import { initStorage, setRenderCallback, subscribeDay } from "./storage.js";
 import {
   copyLastWeekSchedule,
@@ -36,8 +40,15 @@ import {
   closeModal,
   openCancelManageModal,
   openLessonFormModal,
+  openPwaInstallGuideModal,
   openSettingsModal,
 } from "./ui/modals.js";
+
+function renderPwaInstallButtons() {
+  const showInstall = canTriggerInstallUI();
+  document.getElementById("authInstallBtn")?.classList.toggle("hidden", !showInstall);
+  document.getElementById("pwaInstallBtn")?.classList.toggle("hidden", !showInstall);
+}
 
 function renderSyncStatus() {
   const apply = (el) => {
@@ -73,6 +84,7 @@ function renderSyncStatus() {
 
 function renderAll() {
   renderSyncStatus();
+  renderPwaInstallButtons();
   const loggedIn = Boolean(state.currentUser);
   document.getElementById("authShell").classList.toggle("hidden", loggedIn);
   document.getElementById("appShell").classList.toggle("hidden", !loggedIn);
@@ -93,6 +105,7 @@ function renderAll() {
   renderLiveActions();
   updateLiveClockAndTimer();
   renderSideHero();
+  checkRealtimePushTriggers();
 
   if (state.activeTab === "schedule") renderScheduleGrid();
   else if (state.activeTab === "students" && isCoach()) renderStudentsView();
@@ -100,15 +113,30 @@ function renderAll() {
 }
 
 function bindGlobalEvents() {
+  // PWA Install buttons
+  document.getElementById("authInstallBtn").onclick = () => triggerPwaInstall(openPwaInstallGuideModal);
+  document.getElementById("pwaInstallBtn").onclick = () => triggerPwaInstall(openPwaInstallGuideModal);
+
+  // Web Push quick toggle
+  document.getElementById("pushToggleBtn").onclick = async () => {
+    if (getPushStatus() === "enabled") {
+      disableWebPush();
+    } else {
+      await enableWebPush();
+    }
+    renderHeaderAndLessonBar();
+  };
+
+  // Alarm state sync for test/stop button
   const syncTestBtnState = (ringing) => {
     const btn = document.getElementById("soundTestBtn");
     if (!btn) return;
     if (ringing) {
       btn.textContent = "⏹ 끄기";
-      btn.className = "btn btn-sm btn-rose";
+      btn.className = "cap-btn cap-btn-rose";
     } else {
       btn.textContent = "🔊 테스트";
-      btn.className = "btn btn-sm btn-amber";
+      btn.className = "cap-btn cap-btn-amber";
     }
   };
   onAlarmStateChange(syncTestBtnState);
@@ -155,8 +183,8 @@ function bindGlobalEvents() {
   };
 
   document.getElementById("openSettingsBtn").onclick = openSettingsModal;
-  document.getElementById("logoutBtn").onclick = () => {
-    if (confirm("로그아웃할까요?")) logoutUser();
+  document.getElementById("logoutBtn").onclick = async () => {
+    if (confirm("로그아웃할까요?")) await logoutUser();
   };
 
   document.getElementById("activeLessonSelect").onchange = (e) => {
@@ -169,10 +197,14 @@ function bindGlobalEvents() {
     if (cur) openLessonFormModal(cur);
   };
 
-  // Tabs
+  // Desktop & Mobile Bottom Tabs
   document.getElementById("tabScheduleBtn").onclick = () => switchTab("schedule");
   document.getElementById("tabStudentsBtn").onclick = () => switchTab("students");
   document.getElementById("tabCalendarBtn").onclick = () => switchTab("calendar");
+  document.getElementById("mbTabSchedule").onclick = () => switchTab("schedule");
+  document.getElementById("mbTabStudents").onclick = () => switchTab("students");
+  document.getElementById("mbTabCalendar").onclick = () => switchTab("calendar");
+  document.getElementById("mbTabSettings").onclick = openSettingsModal;
 
   // Date navigation
   document.getElementById("prevDayBtn").onclick = () => {
@@ -222,12 +254,16 @@ function startTickLoop() {
     if (mk !== state.lastMinKey) {
       state.lastMinKey = mk;
       renderSideHero();
+      checkRealtimePushTriggers();
       if (state.activeTab === "schedule") renderScheduleGrid();
     }
   }, 1000);
 }
 
 // Bootstrap
+initInAppEscape();
+setPwaStateCallback(renderPwaInstallButtons);
+initPWA();
 setRenderCallback(renderAll);
 setActionsRenderCallback(renderAll);
 bindAuthEvents();

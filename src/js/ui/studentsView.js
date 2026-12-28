@@ -1,5 +1,5 @@
 import { getCoachLessons, getCurrentLesson, getStudentsForCurrentLesson, isCoach, state } from "../state.js";
-import { esc, getLogType } from "../utils.js";
+import { esc, getAvatarMeta, getLogType } from "../utils.js";
 import { removeStudentByCoach, toggleStudentInCurrentLesson } from "../actions.js";
 import { openStudentFormModal, openStudentPinModal } from "./modals.js";
 
@@ -77,13 +77,17 @@ export function renderStudentsView() {
         .map((title) => `<span class="badge ${title === curLesson?.title ? "badge-emerald" : "badge-indigo"}">${esc(title)}</span>`)
         .join("");
 
+      const av = getAvatarMeta(s.name);
       return `
         <article class="student-card ${paused ? "is-paused" : ""}">
           <div>
             <div class="student-top">
-              <div>
-                <span class="student-name">${esc(s.name)}</span>
-                ${s.level ? `<span class="badge badge-teal" style="margin-left:5px;">${esc(s.level)}</span>` : ""}
+              <div class="avatar-head">
+                <span class="avatar-circle" style="background:${av.bg}; color:${av.fg};">${esc(av.initial)}</span>
+                <div>
+                  <span class="student-name">${esc(s.name)}</span>
+                  ${s.level ? `<span class="badge badge-teal" style="margin-left:5px;">${esc(s.level)}</span>` : ""}
+                </div>
               </div>
               <span class="badge ${paused ? "badge-slate" : "badge-emerald"}">${paused ? "휴회" : "활동 중"}</span>
             </div>

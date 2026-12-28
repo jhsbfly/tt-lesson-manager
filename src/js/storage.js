@@ -1,5 +1,14 @@
-import { initializeApp } from "firebase/app";
-import { getAuth, signInAnonymously } from "firebase/auth";
+import { initializeApp, getApps } from "firebase/app";
+import {
+  getAuth,
+  onAuthStateChanged,
+  signInAnonymously,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut,
+  sendPasswordResetEmail,
+  updatePassword,
+} from "firebase/auth";
 import {
   getFirestore,
   doc,
@@ -17,6 +26,7 @@ import { firebaseConfig } from "../../firebaseconfig.js";
 import { state, DEFAULT_TIMER, getCoachLessons, isSuperAdmin } from "./state.js";
 import { toast } from "./utils.js";
 
+let app = null;
 let db = null;
 let auth = null;
 let bc = null;
@@ -33,12 +43,123 @@ export function setRenderCallback(fn) {
   onRender = fn;
 }
 
+export function getFirebaseApp() {
+  return app;
+}
+
+export function getAuthUid() {
+  return auth?.currentUser?.uid || "local_uid";
+}
+
+export function isEmailAuthenticated() {
+  if (state.mode !== "cloud") return true;
+  const user = auth?.currentUser;
+  if (!user || user.isAnonymous) return false;
+  return true;
+}
+
 function isFirebaseConfigured(cfg) {
   if (!cfg) return false;
   return ["apiKey", "projectId", "appId"].every((k) => {
     const v = cfg[k];
     return typeof v === "string" && v.trim() !== "" && !v.includes("your_") && !v.includes("여기에_");
   });
+}
+
+function mapAuthError(err) {
+  const code = err?.code || "";
+  if (code === "auth/email-already-in-use") return "이미 사용 중인 이메일입니다. 로그인 탭을 이용해 주세요.";
+  if (code === "auth/invalid-email") return "올바른 이메일 형식을 입력해 주세요.";
+  if (code === "auth/weak-password") return "비밀번호는 6자 이상으로 입력해 주세요.";
+  if (code === "auth/user-not-found" || code === "auth/wrong-password" || code === "auth/invalid-credential") {
+    return "이메일 또는 비밀번호가 일치하지 않습니다.";
+  }
+  if (code === "auth/operation-not-allowed") {
+    return "Firebase 콘솔 > Authentication > Sign-in method에서 [이메일/비밀번호] 로그인을 사용 설정해 주세요.";
+  }
+  if (code === "auth/requires-recent-login") {
+    return "보안을 위해 다시 로그인한 뒤 비밀번호를 변경해 주세요.";
+  }
+  if (code === "auth/too-many-requests") {
+    return "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.";
+  }
+  return err?.message || "인증 오류가 발생했습니다.";
+}
+
+/* ===================== Firebase Auth Wrappers (Admin & Coach) ===================== */
+export async function authRegisterEmail(email, password) {
+  if (state.mode !== "cloud") return { uid: `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, email };
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email, password);
+    return { uid: cred.user.uid, email: cred.user.email || email };
+  } catch (err) {
+    throw new Error(mapAuthError(err));
+  }
+}
+
+export async function authSignInEmail(email, password) {
+  if (state.mode !== "cloud") return null;
+  try {
+    const cred = await signInWithEmailAndPassword(auth, email, password);
+    return { uid: cred.user.uid, email: cred.user.email || email };
+  } catch (err) {
+    throw new Error(mapAuthError(err));
+  }
+}
+
+/**
+ * Secondary Firebase App helper so Super Admin can create a Coach Email/Password
+ * account WITHOUT signing out the Super Admin's primary session.
+ */
+export async function authAdminCreateEmailUser(email, password) {
+  if (state.mode !== "cloud") {
+    return { uid: `coach_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, email };
+  }
+  try {
+    const helperName = "tt-admin-helper";
+    const existing = getApps().find((a) => a.name === helperName);
+    const helperApp = existing || initializeApp(firebaseConfig, helperName);
+    const helperAuth = getAuth(helperApp);
+    const cred = await createUserWithEmailAndPassword(helperAuth, email, password);
+    const uid = cred.user.uid;
+    await signOut(helperAuth);
+    return { uid, email };
+  } catch (err) {
+    throw new Error(mapAuthError(err));
+  }
+}
+
+export async function authSendPasswordReset(email) {
+  if (state.mode !== "cloud") {
+    throw new Error("로컬 테스트 모드에서는 이메일 발송이 지원되지 않습니다.");
+  }
+  try {
+    await sendPasswordResetEmail(auth, email);
+  } catch (err) {
+    throw new Error(mapAuthError(err));
+  }
+}
+
+export async function authUpdateOwnPassword(newPassword) {
+  if (state.mode !== "cloud") return;
+  if (!auth?.currentUser || auth.currentUser.isAnonymous) {
+    throw new Error("이메일 로그인 상태에서만 비밀번호를 변경할 수 있습니다.");
+  }
+  try {
+    await updatePassword(auth.currentUser, newPassword);
+  } catch (err) {
+    throw new Error(mapAuthError(err));
+  }
+}
+
+export async function authSignOutToAnonymous() {
+  if (state.mode !== "cloud" || !auth) return;
+  try {
+    if (auth.currentUser && !auth.currentUser.isAnonymous) {
+      await signOut(auth);
+      await signInAnonymously(auth);
+    }
+  } catch (_) {}
 }
 
 /* ===================== Firestore Paths ===================== */
@@ -56,15 +177,16 @@ const lessonDoc = (lessonId) => baseDoc("lessons", lessonId);
 const dayDoc = (lessonId, dateStr) => baseDoc("lessons", lessonId, "days", dateStr);
 const logsCol = (lessonId) => baseCol("lessons", lessonId, "logs");
 const logDoc = (lessonId, logId) => baseDoc("lessons", lessonId, "logs", logId);
+const pushTokenDoc = (tokenId) => baseDoc("pushTokens", tokenId);
 
 /* ===================== LocalStorage Keys ===================== */
-const K_ADMIN = "ttm_v4_admin";
-const K_COACHES = "ttm_v4_coaches";
-const K_LESSONS = "ttm_v4_lessons";
-const K_SESSION = "ttm_v4_session";
-const kStudents = (coachId) => `ttm_v4_students_${coachId}`;
-const kDay = (lessonId, dateStr) => `ttm_v4_day_${lessonId}_${dateStr}`;
-const kLogs = (lessonId) => `ttm_v4_logs_${lessonId}`;
+const K_ADMIN = "ttm_v42_admin";
+const K_COACHES = "ttm_v42_coaches";
+const K_LESSONS = "ttm_v42_lessons";
+const K_SESSION = "ttm_v42_session";
+const kStudents = (coachId) => `ttm_v42_students_${coachId}`;
+const kDay = (lessonId, dateStr) => `ttm_v42_day_${lessonId}_${dateStr}`;
+const kLogs = (lessonId) => `ttm_v42_logs_${lessonId}`;
 
 export const lsGet = (k, fb) => {
   try {
@@ -105,7 +227,7 @@ function setupLocalSync() {
     try { bc.close(); } catch (_) {}
   }
   if ("BroadcastChannel" in window) {
-    bc = new BroadcastChannel("ttm_v4_sync");
+    bc = new BroadcastChannel("ttm_v42_sync");
     bc.onmessage = (e) => {
       if (state.mode !== "local") return;
       const k = e.data?.kind;
@@ -369,11 +491,42 @@ function syncLessonSelectionAfterDirectoryLoad() {
 
 async function tryRestoreSession() {
   if (state.currentUser) return;
+
+  // 1) In cloud mode, check active Firebase Email/Password auth first (Super Admin or Coach)
+  if (state.mode === "cloud" && auth?.currentUser && !auth.currentUser.isAnonymous) {
+    const uid = auth.currentUser.uid;
+    if (state.superAdmin && state.superAdmin.adminUid === uid) {
+      state.currentUser = { ...state.superAdmin, role: "superadmin" };
+      refreshAdminStudentCounts();
+      onRender();
+      return;
+    }
+    const foundCoach = state.coaches.find((c) => c.authUid === uid || c.id === uid);
+    if (foundCoach) {
+      const saved = getSavedSessionLocal();
+      state.currentUser = { ...foundCoach, role: "instructor", coachId: foundCoach.id };
+      state.currentCoachId = foundCoach.id;
+      const myLessons = getCoachLessons(foundCoach.id);
+      if (saved?.lessonId && myLessons.some((l) => l.id === saved.lessonId)) {
+        state.currentLessonId = saved.lessonId;
+      } else if (state.urlLessonId && myLessons.some((l) => l.id === state.urlLessonId)) {
+        state.currentLessonId = state.urlLessonId;
+      } else {
+        state.currentLessonId = myLessons[0]?.id || "";
+      }
+      subscribeStudents(foundCoach.id);
+      subscribeDay();
+      onRender();
+      return;
+    }
+  }
+
+  // 2) Saved session restore (Student in cloud/local, or Admin/Coach in local mode)
   const saved = getSavedSessionLocal();
   if (!saved || !saved.id || !saved.role) return;
 
-  if (saved.role === "superadmin") {
-    if (state.superAdmin && state.superAdmin.pinHash === saved.pinHash) {
+  if (saved.role === "superadmin" && state.mode === "local") {
+    if (state.superAdmin && state.superAdmin.passwordHash === saved.passwordHash) {
       state.currentUser = { ...state.superAdmin, role: "superadmin" };
       refreshAdminStudentCounts();
       onRender();
@@ -381,23 +534,22 @@ async function tryRestoreSession() {
     return;
   }
 
-  if (saved.role === "instructor") {
-    const found = state.coaches.find((c) => c.id === saved.id && c.pinHash === saved.pinHash);
+  if (saved.role === "instructor" && state.mode === "local") {
+    const found = state.coaches.find((c) => c.id === saved.id && c.passwordHash === saved.passwordHash);
     if (!found) return;
     state.currentUser = { ...found, role: "instructor", coachId: found.id };
     state.currentCoachId = found.id;
     const myLessons = getCoachLessons(found.id);
-    if (saved.lessonId && myLessons.some((l) => l.id === saved.lessonId)) {
-      state.currentLessonId = saved.lessonId;
-    } else if (state.urlLessonId && myLessons.some((l) => l.id === state.urlLessonId)) {
-      state.currentLessonId = state.urlLessonId;
-    } else {
-      state.currentLessonId = myLessons[0]?.id || "";
-    }
+    state.currentLessonId = (saved.lessonId && myLessons.some((l) => l.id === saved.lessonId))
+      ? saved.lessonId
+      : myLessons[0]?.id || "";
     subscribeStudents(found.id);
     subscribeDay();
     onRender();
-  } else if (saved.role === "student" && saved.coachId) {
+    return;
+  }
+
+  if (saved.role === "student" && saved.coachId) {
     if (!state.coaches.some((c) => c.id === saved.coachId)) return;
     const roster = await fetchStudentsOnce(saved.coachId);
     const found = roster.find((s) => s.id === saved.id && s.pinHash === saved.pinHash);
@@ -418,14 +570,27 @@ async function tryRestoreSession() {
   }
 }
 
+function waitForInitialAuth(authInstance) {
+  return new Promise((resolve) => {
+    const unsub = onAuthStateChanged(authInstance, (user) => {
+      unsub();
+      resolve(user);
+    });
+  });
+}
+
 export async function initStorage() {
   if (isFirebaseConfigured(firebaseConfig)) {
     try {
       state.appId = firebaseConfig.projectId || "tt-lesson-manager";
-      const app = initializeApp(firebaseConfig);
+      app = initializeApp(firebaseConfig);
       auth = getAuth(app);
       db = getFirestore(app);
-      await signInAnonymously(auth);
+      // Preserve persisted Email/Password Coach/Admin session; only sign in anonymously if signed out
+      const existingUser = await waitForInitialAuth(auth);
+      if (!existingUser) {
+        await signInAnonymously(auth);
+      }
       state.mode = "cloud";
     } catch (err) {
       state.mode = "local";
@@ -538,6 +703,22 @@ export async function saveStudent(coachId, studentObj) {
   }
 }
 
+export async function patchStudentFields(coachId, studentId, partialFields) {
+  const payload = { ...partialFields, updatedAt: Date.now() };
+  if (state.mode === "cloud") {
+    await setDoc(studentDoc(coachId, studentId), payload, { merge: true });
+  } else {
+    const list = lsGet(kStudents(coachId), []).map((s) =>
+      s.id === studentId ? { ...s, ...payload } : s
+    );
+    lsSet(kStudents(coachId), list, "students", { coachId });
+    if (coachId === state.currentCoachId) {
+      state.students = list;
+      onRender();
+    }
+  }
+}
+
 export async function deleteStudentDoc(coachId, studentId) {
   if (state.mode === "cloud") {
     await deleteDoc(studentDoc(coachId, studentId));
@@ -627,4 +808,11 @@ export async function deleteLogDoc(lessonId, logId) {
       onRender();
     }
   }
+}
+
+export async function savePushTokenDoc(tokenId, payload) {
+  if (state.mode !== "cloud" || !tokenId) return;
+  try {
+    await setDoc(pushTokenDoc(tokenId), payload, { merge: true });
+  } catch (_) {}
 }

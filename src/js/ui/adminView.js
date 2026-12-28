@@ -1,6 +1,6 @@
 import { getCoachLessons, isSuperAdmin, state } from "../state.js";
-import { esc, pad } from "../utils.js";
-import { adminArchiveLesson, adminDeleteCoach } from "../actions.js";
+import { esc, getAvatarMeta, pad, toast } from "../utils.js";
+import { adminArchiveLesson, adminDeleteCoach, sendCoachPasswordReset } from "../actions.js";
 import { openAdminCoachModal } from "./modals.js";
 
 export function renderAdminView() {
@@ -20,7 +20,7 @@ export function renderAdminView() {
   const filtered = coaches.filter((c) => {
     if (!q) return true;
     const cLessons = getCoachLessons(c.id).map((l) => l.title).join(" ");
-    return [c.name, c.clubName, cLessons].some((v) => String(v || "").toLowerCase().includes(q));
+    return [c.name, c.email, c.clubName, cLessons].some((v) => String(v || "").toLowerCase().includes(q));
   });
 
   const grid = document.getElementById("adminCoachesGrid");
@@ -51,13 +51,18 @@ export function renderAdminView() {
               )
               .join("");
 
+      const av = getAvatarMeta(c.name);
       return `
         <article class="coach-admin-card">
           <div>
             <div class="student-top">
-              <div>
-                <span class="student-name">🎓 ${esc(c.name)} 강사</span>
-                ${c.clubName ? `<span class="badge badge-slate" style="margin-left:6px;">${esc(c.clubName)}</span>` : ""}
+              <div class="avatar-head">
+                <span class="avatar-circle" style="background:${av.bg}; color:${av.fg};">${esc(av.initial)}</span>
+                <div>
+                  <span class="student-name">${esc(c.name)} 강사</span>
+                  ${c.clubName ? `<span class="badge badge-slate" style="margin-left:6px;">${esc(c.clubName)}</span>` : ""}
+                  <div class="field-hint" style="margin-top:2px;">📧 ${esc(c.email || "구버전 계정(이메일 미등록)")}</div>
+                </div>
               </div>
               <span class="badge badge-emerald">수강생 ${stCount}명</span>
             </div>
@@ -69,7 +74,8 @@ export function renderAdminView() {
           </div>
 
           <div class="student-actions">
-            <button class="btn btn-xs btn-indigo" data-adm-edit="${esc(c.id)}" type="button">강사 수정 · PIN 변경</button>
+            <button class="btn btn-xs btn-indigo" data-adm-edit="${esc(c.id)}" type="button">정보 수정</button>
+            ${c.email && state.mode === "cloud" ? `<button class="btn btn-xs" data-adm-resetpw="${esc(c.email)}" type="button">비밀번호 재설정 메일</button>` : ""}
             <button class="btn btn-xs btn-rose" data-adm-del="${esc(c.id)}" type="button" style="margin-left:auto;">강사 삭제</button>
           </div>
         </article>
@@ -87,6 +93,15 @@ export function bindAdminEvents() {
     if (editBtn) {
       const target = state.coaches.find((c) => c.id === editBtn.dataset.admEdit);
       if (target) openAdminCoachModal(target);
+      return;
+    }
+    const resetBtn = e.target.closest("[data-adm-resetpw]");
+    if (resetBtn) {
+      try {
+        await sendCoachPasswordReset(resetBtn.dataset.admResetpw);
+      } catch (err) {
+        toast(err.message, "error");
+      }
       return;
     }
     const delBtn = e.target.closest("[data-adm-del]");

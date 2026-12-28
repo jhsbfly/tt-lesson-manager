@@ -22,6 +22,8 @@ import {
 } from "../utils.js";
 import { checkOverlap, computeDelayInfo, swapTwoBookings } from "../scheduleLogic.js";
 import { mutateDayBookings } from "../storage.js";
+import { isIOSDevice, isRunningStandalone, triggerPwaInstall } from "../pwa.js";
+import { disableWebPush, enableWebPush, getCurrentFcmToken, getPushStatus, sendOSNotification } from "../pushNotifications.js";
 import {
   adminCreateCoach,
   adminUpdateCoach,
@@ -903,13 +905,42 @@ export function openStudentPinModal(student) {
   };
 }
 
+/* ===================== PWA iOS Install Guide Modal ===================== */
+export function openPwaInstallGuideModal() {
+  const ios = isIOSDevice();
+  openModal(
+    "📲 홈 화면에 앱 설치 안내",
+    ios
+      ? `
+        <div class="detail-box">
+          <strong>아이폰 (Safari) 설치 방법</strong>
+          <div>1. 화면 하단(또는 주소창 옆)의 <strong>공유 버튼 (⬆️)</strong>을 누릅니다.</div>
+          <div>2. 메뉴를 아래로 내려 <strong>[홈 화면에 추가]</strong>를 선택합니다.</div>
+          <div>3. 우측 상단 <strong>[추가]</strong>를 누르면 바탕화면에 탁구레슨 앱 아이콘이 생성됩니다.</div>
+          <div class="field-hint">※ 아이폰에서는 홈 화면에 추가한 앱으로 실행해야 웹 푸시 알림과 전체 화면 모드가 정상 지원됩니다.</div>
+        </div>
+      `
+      : `
+        <div class="detail-box">
+          <strong>안드로이드 (Chrome / 삼성 인터넷) 설치 방법</strong>
+          <div>1. 브라우저 우측 상단 <strong>메뉴 (⋮ 또는 ≡)</strong>를 누릅니다.</div>
+          <div>2. <strong>[앱 설치]</strong> 또는 <strong>[홈 화면에 추가]</strong>를 선택합니다.</div>
+          <div>3. 설치 후 바탕화면 아이콘으로 실행하면 앱처럼 빠르게 이용할 수 있습니다.</div>
+          <div class="field-hint">※ 카카오톡/네이버 인앱 브라우저에서는 설치가 제한되므로 반드시 크롬 또는 사파리에서 열어 주세요.</div>
+        </div>
+      `,
+    `<button class="btn btn-primary" id="pwaGuideCloseBtn" type="button">확인</button>`
+  );
+  document.getElementById("pwaGuideCloseBtn").onclick = closeModal;
+}
+
 /* ===================== Super Admin Coach Create / Edit Modal ===================== */
 export function openAdminCoachModal(editCoach = null) {
   if (!isSuperAdmin()) return;
   const isEdit = Boolean(editCoach);
 
   openModal(
-    isEdit ? `강사 정보 수정 · PIN 변경 (${editCoach.name})` : "새 강사 등록 (최고 관리자)",
+    isEdit ? `강사 정보 수정 (${editCoach.name})` : "새 강사 등록 (이메일 보안 계정)",
     `
       <div class="field-row">
         <div class="field">
@@ -923,6 +954,10 @@ export function openAdminCoachModal(editCoach = null) {
       </div>
       ${!isEdit ? `
         <div class="field">
+          <label for="acEmail">강사 로그인 이메일 *</label>
+          <input class="input" id="acEmail" type="email" placeholder="예: coach@example.com" maxlength="64" />
+        </div>
+        <div class="field">
           <label for="acLessonTitle">초기 레슨 이름 *</label>
           <input class="input" id="acLessonTitle" type="text" value="저녁 레슨반" placeholder="예: 저녁 레슨반" maxlength="28" />
         </div>
@@ -930,11 +965,22 @@ export function openAdminCoachModal(editCoach = null) {
           <div class="field"><label for="acSH">기본 시작 시간</label><select class="select" id="acSH">${buildHourOptionsHtml(18, 6, 22)}</select></div>
           <div class="field"><label for="acEH">기본 종료 시간</label><select class="select" id="acEH">${buildHourOptionsHtml(22, 7, 24)}</select></div>
         </div>
-      ` : ""}
-      <div class="field">
-        <label for="acPin">${isEdit ? "강사 로그인 PIN 변경 (비우면 기존 유지)" : "초기 로그인 PIN (숫자 4~6자리) *"}</label>
-        <input class="input tabular" id="acPin" type="password" inputmode="numeric" maxlength="6" placeholder="${isEdit ? "변경 시에만 입력" : "예: 1234"}" />
-      </div>
+        <div class="field">
+          <label for="acPw">초기 비밀번호 (6자 이상) *</label>
+          <input class="input" id="acPw" type="password" minlength="6" maxlength="64" placeholder="6자 이상 입력" />
+        </div>
+      ` : `
+        <div class="detail-box">
+          <div>로그인 이메일: <strong>${esc(editCoach.email || "미등록")}</strong></div>
+          <div class="field-hint">비밀번호 변경이 필요하면 강사 카드의 [비밀번호 재설정 메일] 버튼을 눌러 강사 이메일로 안내할 수 있습니다.</div>
+        </div>
+        ${state.mode === "local" ? `
+          <div class="field">
+            <label for="acPw">비밀번호 변경 (로컬 테스트용, 비우면 유지)</label>
+            <input class="input" id="acPw" type="password" minlength="6" maxlength="64" placeholder="6자 이상" />
+          </div>
+        ` : ""}
+      `}
     `,
     `
       <button class="btn" id="acCancelBtn" type="button">취소</button>
@@ -946,22 +992,23 @@ export function openAdminCoachModal(editCoach = null) {
   document.getElementById("acSaveBtn").onclick = async () => {
     const name = document.getElementById("acName").value.trim();
     const clubName = document.getElementById("acClub").value.trim();
-    const pin = document.getElementById("acPin").value.replace(/\D/g, "");
+    const password = document.getElementById("acPw")?.value || "";
     try {
       if (isEdit) {
-        if (pin && (pin.length < 4 || pin.length > 6)) {
-          toast("PIN은 숫자 4~6자리로 입력해 주세요.", "error");
+        if (password && password.length < 6) {
+          toast("비밀번호는 6자 이상으로 입력해 주세요.", "error");
           return;
         }
-        await adminUpdateCoach({ coachId: editCoach.id, name, clubName, newPin: pin });
+        await adminUpdateCoach({ coachId: editCoach.id, name, clubName, newPassword: password });
       } else {
         await adminCreateCoach({
           name,
+          email: document.getElementById("acEmail").value.trim(),
           clubName,
           firstLessonTitle: document.getElementById("acLessonTitle").value.trim() || "저녁 레슨반",
           startHour: document.getElementById("acSH").value,
           endHour: document.getElementById("acEH").value,
-          pin,
+          password,
         });
       }
       closeModal();
@@ -971,23 +1018,36 @@ export function openAdminCoachModal(editCoach = null) {
   };
 }
 
-/* ===================== Settings & Share Links Modal ===================== */
+/* ===================== Settings, PWA, Web Push & Share Links Modal ===================== */
 export function openSettingsModal() {
   const admin = isSuperAdmin();
   const coach = isCoach();
   const base = `${window.location.origin}${window.location.pathname}`;
+  const pushSt = getPushStatus();
+  const pushLabel =
+    pushSt === "enabled"
+      ? "활성화됨 (알림 수신 중)"
+      : pushSt === "denied"
+      ? "브라우저에서 차단됨 (사이트 설정에서 허용 필요)"
+      : pushSt === "unsupported"
+      ? "미지원 브라우저 (홈 화면 추가 후 Safari/Chrome 이용)"
+      : "꺼짐";
 
   if (admin) {
     openModal(
       "최고 관리자 설정",
       `
+        <div class="detail-box admin-hint">
+          <div>계정 이메일: <strong>${esc(state.superAdmin?.email || "-")}</strong></div>
+          <div class="field-hint">Firebase 이메일 인증 기반 최고 관리자 권한으로 DB 보안 규칙이 적용 중입니다.</div>
+        </div>
         <div class="field">
           <label for="saName">최고 관리자 이름</label>
           <input class="input" id="saName" type="text" value="${esc(state.superAdmin?.name || "")}" maxlength="20" />
         </div>
         <div class="field">
-          <label for="saPin">최고 관리자 PIN 변경 (비우면 유지)</label>
-          <input class="input tabular" id="saPin" type="password" inputmode="numeric" maxlength="6" placeholder="새 숫자 4~6자리" />
+          <label for="saPw">최고 관리자 비밀번호 변경 (6자 이상, 비우면 유지)</label>
+          <input class="input" id="saPw" type="password" minlength="6" maxlength="64" placeholder="새 비밀번호 6자 이상" />
         </div>
         <button class="btn btn-admin btn-block" id="saSaveBtn" type="button">관리자 정보 저장</button>
         <div class="field-hint">동기화 모드: <strong>${state.mode === "cloud" ? `Firebase 실시간 (${esc(state.appId)})` : "로컬 테스트 모드"}</strong></div>
@@ -996,13 +1056,17 @@ export function openSettingsModal() {
     );
     document.getElementById("stCloseBtn").onclick = closeModal;
     document.getElementById("saSaveBtn").onclick = async () => {
-      const newPin = document.getElementById("saPin").value.replace(/\D/g, "");
-      if (newPin && (newPin.length < 4 || newPin.length > 6)) {
-        toast("PIN은 숫자 4~6자리로 입력해 주세요.", "error");
+      const newPassword = document.getElementById("saPw").value;
+      if (newPassword && newPassword.length < 6) {
+        toast("비밀번호는 6자 이상으로 입력해 주세요.", "error");
         return;
       }
-      await updateSuperAdminProfile({ name: document.getElementById("saName").value, newPin });
-      closeModal();
+      try {
+        await updateSuperAdminProfile({ name: document.getElementById("saName").value, newPassword });
+        closeModal();
+      } catch (err) {
+        toast(err.message, "error");
+      }
     };
     return;
   }
@@ -1011,9 +1075,10 @@ export function openSettingsModal() {
   const coachObj = getCurrentCoach();
   const studentUrl = `${base}?coach=${encodeURIComponent(state.currentCoachId)}&lesson=${encodeURIComponent(state.currentLessonId)}&role=student`;
   const coachUrl = `${base}?coach=${encodeURIComponent(state.currentCoachId)}&lesson=${encodeURIComponent(state.currentLessonId)}&role=instructor`;
+  const fcmReady = Boolean(getCurrentFcmToken());
 
   openModal(
-    "공유 링크 · 프로필 설정",
+    "공유 링크 · PWA · 웹 푸시 · 프로필 설정",
     `
       <div class="field">
         <label>🙋 수강생 전용 공유 링크 (${esc(lesson?.title || "현재 레슨")})</label>
@@ -1021,7 +1086,7 @@ export function openSettingsModal() {
           <input class="input" id="stStudUrl" type="text" readonly value="${esc(studentUrl)}" style="font-size:12px;" />
           <button class="btn btn-primary" id="stCopyStudUrl" type="button">복사</button>
         </div>
-        <span class="field-hint">수강생이 이 링크로 접속하면 담당 강사와 레슨이 자동 선택된 화면이 열립니다.</span>
+        <span class="field-hint">카톡방에서 열어도 크롬/사파리로 자동 탈출하여 이 강사와 레슨이 바로 선택됩니다.</span>
       </div>
 
       ${coach ? `
@@ -1038,8 +1103,9 @@ export function openSettingsModal() {
           <div class="field"><label for="stClubName">소속 탁구장/클럽</label><input class="input" id="stClubName" value="${esc(coachObj?.clubName || "")}" maxlength="28" /></div>
         </div>
         <div class="field">
-          <label for="stCoachPin">강사 로그인 PIN 변경 (비우면 유지)</label>
-          <input class="input tabular" id="stCoachPin" type="password" inputmode="numeric" maxlength="6" placeholder="변경할 숫자 4~6자리" />
+          <label for="stCoachPw">강사 비밀번호 변경 (6자 이상, 비우면 유지)</label>
+          <input class="input" id="stCoachPw" type="password" minlength="6" maxlength="64" placeholder="새 비밀번호 6자 이상" />
+          <span class="field-hint">로그인 이메일: <strong>${esc(coachObj?.email || "-")}</strong></span>
         </div>
         <button class="btn btn-indigo btn-block" id="stSaveCoachBtn" type="button">강사 정보 저장</button>
       ` : `
@@ -1050,20 +1116,36 @@ export function openSettingsModal() {
           <div class="field-hint">PIN 변경이 필요한 경우 담당 강사님께 요청해 주세요.</div>
         </div>
       `}
+
       <hr class="section-sep" />
+      <div class="field">
+        <label>📲 앱 설치 (PWA) &amp; 🔔 웹 푸시 알림</label>
+        <div class="detail-box">
+          <div>앱 실행 상태: <strong>${isRunningStandalone() ? "홈 화면 앱 모드 실행 중 ✓" : "웹 브라우저 실행 중"}</strong></div>
+          <div>웹 푸시 상태: <strong>${esc(pushLabel)}</strong>${fcmReady ? ` <span class="badge badge-emerald">FCM 토큰 연동됨</span>` : ""}</div>
+          <div class="inline-wrap" style="margin-top:4px;">
+            ${!isRunningStandalone() ? `<button class="btn btn-xs btn-emerald-solid" id="stPwaInstallBtn" type="button">📲 홈 화면 앱 설치</button>` : ""}
+            <button class="btn btn-xs ${pushSt === "enabled" ? "btn-rose" : "btn-sky"}" id="stPushToggleBtn" type="button">${pushSt === "enabled" ? "🔕 웹 푸시 끄기" : "🔔 웹 푸시 켜기"}</button>
+            ${pushSt === "enabled" ? `<button class="btn btn-xs" id="stPushTestBtn" type="button">테스트 푸시 보내기</button>` : ""}
+          </div>
+          <span class="field-hint">웹 푸시를 켜면 레슨 종료, 강사 결강·지연 공지, 내 레슨 10분 전 알림을 받을 수 있습니다.</span>
+        </div>
+      </div>
+
       <div class="field">
         <label for="stAlarmDurSel">🔔 종료 알림음 울림 시간 (이 기기 저장)</label>
         <select class="select" id="stAlarmDurSel">
-          <option value="0" ${Number(state.alarmDurationSec) === 0 ? "selected" : ""}>1회만 울림 (기본)</option>
+          <option value="0" ${Number(state.alarmDurationSec) === 0 ? "selected" : ""}>1회만 울림</option>
           <option value="10" ${Number(state.alarmDurationSec) === 10 ? "selected" : ""}>10초간 계속 울림</option>
           <option value="20" ${Number(state.alarmDurationSec) === 20 ? "selected" : ""}>20초간 계속 울림</option>
           <option value="30" ${Number(state.alarmDurationSec) === 30 ? "selected" : ""}>30초간 계속 울림</option>
         </select>
-        <span class="field-hint">알림음이 울리는 중 <strong>확인 (알림음 끄기)</strong> 또는 <strong>완료 · 기록</strong>을 누르면 즉시 멈춥니다.</span>
+        <span class="field-hint">알림음이 울리는 중 <strong>확인 (알림음 끄기)</strong> 또는 <strong>⏹ 끄기</strong>를 누르면 즉시 멈춥니다.</span>
       </div>
+
       <div class="detail-box">
         <strong>🔊 무음/진동 모드 알림 팁</strong>
-        <span class="field-hint">• 이 앱은 미디어 채널(HTML5 오디오)로 알림음을 재생하므로 스마트폰이 무음/진동이어도 <strong>미디어 음량</strong>만 켜 두면 소리가 울립니다.<br />• 타이머 진행 중 화면 꺼짐 방지(Wake Lock)와 종료 시 화면 깜빡임·진동이 자동 작동합니다.</span>
+        <span class="field-hint">• 미디어 채널(HTML5 오디오)로 알림음을 재생하므로 스마트폰이 무음/진동이어도 <strong>미디어 음량</strong>만 켜 두면 소리가 울립니다.<br />• 타이머 진행 중 화면 꺼짐 방지(Wake Lock)와 종료 시 화면 깜빡임·진동이 자동 작동합니다.</span>
       </div>
       <div class="field-hint">동기화 모드: <strong>${state.mode === "cloud" ? `Firebase 실시간 (${esc(state.appId)})` : "로컬 테스트 모드"}</strong></div>
     `,
@@ -1071,6 +1153,32 @@ export function openSettingsModal() {
   );
 
   document.getElementById("stCloseBtn").onclick = closeModal;
+  document.getElementById("stCopyStudUrl").onclick = async () => {
+    toast((await copyText(studentUrl)) ? "수강생 공유 링크 복사 완료!" : "복사 실패", "success");
+  };
+  document.getElementById("stCopyCoachUrl")?.addEventListener("click", async () => {
+    toast((await copyText(coachUrl)) ? "강사 전용 링크 복사 완료!" : "복사 실패", "success");
+  });
+  document.getElementById("stPwaInstallBtn")?.addEventListener("click", () => {
+    closeModal();
+    triggerPwaInstall(openPwaInstallGuideModal);
+  });
+  document.getElementById("stPushToggleBtn")?.addEventListener("click", async () => {
+    if (getPushStatus() === "enabled") {
+      disableWebPush();
+    } else {
+      await enableWebPush();
+    }
+    openSettingsModal();
+  });
+  document.getElementById("stPushTestBtn")?.addEventListener("click", async () => {
+    const ok = await sendOSNotification({
+      title: "🏓 탁구 레슨 푸시 테스트",
+      body: "알림이 정상적으로 도착했습니다!",
+      tag: "tt-lesson-test",
+    });
+    if (ok) toast("테스트 푸시 알림을 보냈습니다!", "success");
+  });
   document.getElementById("stAlarmDurSel")?.addEventListener("change", (e) => {
     const val = Number(e.target.value);
     state.alarmDurationSec = [0, 10, 20, 30].includes(val) ? val : 10;
@@ -1079,23 +1187,21 @@ export function openSettingsModal() {
     if (topSel) topSel.value = String(state.alarmDurationSec);
     toast(state.alarmDurationSec > 0 ? `종료 알림음 ${state.alarmDurationSec}초 반복으로 설정됨` : "종료 알림음 1회 울림으로 설정됨", "success");
   });
-  document.getElementById("stCopyStudUrl").onclick = async () => {
-    toast((await copyText(studentUrl)) ? "수강생 공유 링크 복사 완료!" : "복사 실패", "success");
-  };
-  document.getElementById("stCopyCoachUrl")?.addEventListener("click", async () => {
-    toast((await copyText(coachUrl)) ? "강사 전용 링크 복사 완료!" : "복사 실패", "success");
-  });
   document.getElementById("stSaveCoachBtn")?.addEventListener("click", async () => {
-    const newPin = document.getElementById("stCoachPin").value.replace(/\D/g, "");
-    if (newPin && (newPin.length < 4 || newPin.length > 6)) {
-      toast("PIN은 숫자 4~6자리로 입력해 주세요.", "error");
+    const newPassword = document.getElementById("stCoachPw").value;
+    if (newPassword && newPassword.length < 6) {
+      toast("비밀번호는 6자 이상으로 입력해 주세요.", "error");
       return;
     }
-    await updateCoachProfile({
-      name: document.getElementById("stCoachName").value,
-      clubName: document.getElementById("stClubName").value,
-      newPin,
-    });
-    closeModal();
+    try {
+      await updateCoachProfile({
+        name: document.getElementById("stCoachName").value,
+        clubName: document.getElementById("stClubName").value,
+        newPassword,
+      });
+      closeModal();
+    } catch (err) {
+      toast(err.message, "error");
+    }
   });
 }

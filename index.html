@@ -2,25 +2,42 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="탁구레슨" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <title>탁구 레슨 라이브 · 강사 &amp; 수강생 통합 관리</title>
   <link rel="stylesheet" href="/src/styles/main.css" />
 </head>
 <body>
+  <!-- ================= IN-APP BROWSER ESCAPE BANNER ================= -->
+  <div class="inapp-banner hidden" id="inAppEscapeBanner"></div>
+
   <!-- ================= AUTH VIEW ================= -->
   <div class="auth-shell" id="authShell">
     <div class="auth-card">
       <div class="auth-hero" id="authHero">
-        <div class="auth-hero-top">
-          <div class="auth-logo">
-            <span class="auth-logo-mark" id="authLogoMark">🏓</span>
-            <span id="authBrandLabel">탁구 레슨 라이브</span>
+        <div class="auth-hero-pattern" aria-hidden="true"></div>
+        <div class="auth-hero-inner">
+          <div class="auth-hero-top">
+            <div class="auth-logo">
+              <span class="auth-logo-mark" id="authLogoMark">🏓</span>
+              <span id="authBrandLabel">탁구 레슨 라이브</span>
+            </div>
+            <div class="inline-row">
+              <button class="pill pill-install hidden" id="authInstallBtn" type="button">📲 앱 설치</button>
+              <span class="pill pill-local" id="authSyncBadge"><span class="dot"></span>연결 확인 중</span>
+            </div>
           </div>
-          <span class="pill pill-local" id="authSyncBadge"><span class="dot"></span>연결 확인 중</span>
+          <h1 class="auth-title" id="authHeroTitle">수강생 로그인</h1>
+          <p class="auth-sub" id="authHeroSub">실시간 레슨 확인 · 15분 예약 · 결석 신청 · 내 월간 달력</p>
         </div>
-        <h1 class="auth-title" id="authHeroTitle">수강생 로그인</h1>
-        <p class="auth-sub" id="authHeroSub">실시간 레슨 확인 · 15분 예약 · 결석 신청 · 내 월간 달력</p>
       </div>
 
       <div class="auth-body">
@@ -28,12 +45,14 @@
           <label>사용자 구분</label>
           <div class="role-pick">
             <button class="role-card active" id="pickStudentBtn" type="button">
-              <strong>🙋 수강생</strong>
-              <span>실시간 확인 · 예약 · 내 달력</span>
+              <span class="role-emoji">🙋</span>
+              <strong>수강생</strong>
+              <span>이름 · PIN 간편 입장</span>
             </button>
             <button class="role-card" id="pickInstructorBtn" type="button">
-              <strong>🎓 강사</strong>
-              <span>내 레슨 · 타이머 · 수강생 관리</span>
+              <span class="role-emoji">🎓</span>
+              <strong>강사</strong>
+              <span>이메일 보안 로그인</span>
             </button>
           </div>
         </div>
@@ -43,16 +62,16 @@
           <button class="seg-tab" id="authTabSignup" type="button">간편 회원가입</button>
         </div>
 
-        <!-- Student Coach -> Lesson 2-step selector (No Lesson Code needed!) -->
-        <div class="stack-10" id="authStudentPickerWrap">
+        <!-- Student Coach -> Lesson 2-step selector -->
+        <div class="step-card stack-10" id="authStudentPickerWrap">
           <div class="field">
-            <label for="authStudentCoachSelect">1. 담당 강사 선택 *</label>
+            <label for="authStudentCoachSelect"><span class="step-num">1</span> 담당 강사 선택 *</label>
             <select class="select" id="authStudentCoachSelect">
               <option value="">등록된 강사를 불러오는 중...</option>
             </select>
           </div>
           <div class="field">
-            <label for="authLessonSelect">2. 참여 레슨 선택 *</label>
+            <label for="authLessonSelect"><span class="step-num">2</span> 참여 레슨 선택 *</label>
             <select class="select" id="authLessonSelect">
               <option value="">먼저 강사를 선택하세요</option>
             </select>
@@ -62,9 +81,9 @@
 
         <!-- Instructor Login Coach Quick Picker -->
         <div class="field hidden" id="authCoachSelectWrap">
-          <label for="authCoachSelect">강사 선택 (빠른 선택)</label>
+          <label for="authCoachSelect">등록 강사 빠른 선택 (이메일 자동 입력)</label>
           <select class="select" id="authCoachSelect">
-            <option value="">직접 이름 입력</option>
+            <option value="">직접 이메일 입력</option>
           </select>
         </div>
 
@@ -72,12 +91,16 @@
         <div class="detail-box admin-hint hidden" id="authAdminHintBox"></div>
 
         <form id="authForm" class="stack-12">
-          <div class="field">
+          <div class="field" id="authNameWrap">
             <label for="authNameInput" id="authNameLabel">이름 *</label>
             <input class="input" id="authNameInput" type="text" placeholder="실명 또는 닉네임 입력" maxlength="20" autocomplete="name" required />
           </div>
 
-          <!-- New Instructor Extra Fields -->
+          <div class="field hidden" id="authEmailWrap">
+            <label for="authEmailInput" id="authEmailLabel">이메일 주소 (보안 인증용) *</label>
+            <input class="input" id="authEmailInput" type="email" placeholder="예: coach@example.com" maxlength="64" autocomplete="email" />
+          </div>
+
           <div class="hidden stack-12" id="authCoachSignupFields">
             <div class="field">
               <label for="authClubInput">소속 탁구장 / 클럽명 (선택)</label>
@@ -99,7 +122,6 @@
             </div>
           </div>
 
-          <!-- New Student Extra Fields -->
           <div class="hidden field-row" id="authStudentSignupFields">
             <div class="field">
               <label for="authStudPhoneInput">연락처 (선택)</label>
@@ -111,7 +133,7 @@
             </div>
           </div>
 
-          <div class="field">
+          <div class="field" id="authPinWrap">
             <label for="authPinInput">PIN 번호 (숫자 4~6자리) *</label>
             <input class="input tabular" id="authPinInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" placeholder="예: 1234" required />
           </div>
@@ -121,11 +143,24 @@
             <input class="input tabular" id="authPinConfirmInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" placeholder="PIN 한 번 더 입력" />
           </div>
 
+          <div class="field hidden" id="authPasswordWrap">
+            <label for="authPasswordInput">비밀번호 (6자 이상) *</label>
+            <input class="input" id="authPasswordInput" type="password" minlength="6" maxlength="64" placeholder="6자 이상 입력" autocomplete="current-password" />
+          </div>
+
+          <div class="field hidden" id="authPasswordConfirmWrap">
+            <label for="authPasswordConfirmInput">비밀번호 확인 *</label>
+            <input class="input" id="authPasswordConfirmInput" type="password" minlength="6" maxlength="64" placeholder="비밀번호 한 번 더 입력" autocomplete="new-password" />
+          </div>
+
           <button class="btn btn-primary btn-block" id="authSubmitBtn" type="submit">로그인</button>
+
+          <button class="btn btn-xs hidden" id="authResetPasswordBtn" type="button" style="align-self:flex-end;">🔑 비밀번호 재설정 메일 보내기</button>
         </form>
 
         <div class="field-hint" id="authFooterHint" style="text-align:center;"></div>
 
+        <!-- Super Admin entry at the very bottom -->
         <div class="auth-admin-footer">
           <button class="admin-entry-btn" id="pickAdminBtn" type="button">
             <span>🛡️ 최고 관리자 로그인 / 설정</span>
@@ -155,30 +190,36 @@
 
         <div class="topbar-right">
           <span class="user-chip" id="userChip">홍길동</span>
-          <button class="btn btn-sm" id="soundToggleBtn" type="button">🔔 알림음</button>
-          <select class="select alarm-dur-select" id="alarmDurationSelect" title="종료 알림음 울림 시간">
-            <option value="0">1회</option>
-            <option value="10">10초</option>
-            <option value="20">20초</option>
-            <option value="30">30초</option>
-          </select>
-          <button class="btn btn-sm btn-amber" id="soundTestBtn" type="button" title="무음 모드에서도 미디어 볼륨으로 알림음 확인">🔊 테스트</button>
+          <button class="btn btn-sm btn-emerald-soft hidden" id="pwaInstallBtn" type="button">📲 앱 설치</button>
           <button class="btn btn-sm" id="openSettingsBtn" type="button">⚙️ 공유·설정</button>
           <button class="btn btn-sm btn-rose" id="logoutBtn" type="button">로그아웃</button>
         </div>
       </div>
 
-      <!-- Multi-Lesson Selector Bar (Coach & Student) -->
+      <!-- Row 2: Multi-Lesson Switcher + Grouped Audio/Push Control Capsule -->
       <div class="lesson-bar" id="lessonBar">
         <div class="lesson-bar-inner">
           <div class="lesson-select-group">
             <span class="lesson-bar-label" id="lessonBarLabel">운영 레슨</span>
             <select class="select lesson-select" id="activeLessonSelect"></select>
+            <div class="lesson-bar-actions hidden" id="coachLessonBarActions">
+              <button class="btn btn-sm btn-emerald-solid" id="quickStudentsBtn" type="button">👥 수강생 관리 <span class="count-pill" id="quickStudentsCount">0</span></button>
+              <button class="btn btn-sm btn-indigo" id="addLessonBtn" type="button">+ 새 레슨</button>
+              <button class="btn btn-sm" id="manageLessonBtn" type="button">편집</button>
+            </div>
           </div>
-          <div class="lesson-bar-actions hidden" id="coachLessonBarActions">
-            <button class="btn btn-sm btn-emerald-solid" id="quickStudentsBtn" type="button">👥 수강생 관리 <span class="count-pill" id="quickStudentsCount">0</span></button>
-            <button class="btn btn-sm btn-indigo" id="addLessonBtn" type="button">+ 새 레슨</button>
-            <button class="btn btn-sm" id="manageLessonBtn" type="button">레슨 편집</button>
+
+          <div class="audio-capsule" id="audioCapsule">
+            <button class="cap-btn" id="soundToggleBtn" type="button">🔔 알림음</button>
+            <select class="cap-select" id="alarmDurationSelect" title="종료 알림음 울림 시간">
+              <option value="0">1회</option>
+              <option value="10">10초</option>
+              <option value="20">20초</option>
+              <option value="30">30초</option>
+            </select>
+            <button class="cap-btn cap-btn-amber" id="soundTestBtn" type="button" title="무음 모드에서도 미디어 볼륨으로 알림음 확인">🔊 테스트</button>
+            <span class="cap-divider" aria-hidden="true"></span>
+            <button class="cap-btn" id="pushToggleBtn" type="button" title="웹 푸시 알림 켜기/끄기">🔕 푸시</button>
           </div>
         </div>
       </div>
@@ -195,7 +236,7 @@
           <div class="toolbar">
             <div>
               <h2 class="admin-heading">🛡️ 최고 관리자 · 전체 강사 및 레슨 관리</h2>
-              <p class="admin-sub">강사 계정을 등록·수정·PIN 초기화·삭제하고, 각 강사의 운영 레슨과 수강생 현황을 통합 관리합니다.</p>
+              <p class="admin-sub">Firebase 이메일 인증 기반 최고 관리자 권한으로 강사 계정을 등록·수정·비밀번호 재설정·삭제합니다.</p>
             </div>
             <button class="btn btn-admin" id="adminAddCoachBtn" type="button">+ 새 강사 등록</button>
           </div>
@@ -208,7 +249,7 @@
           </div>
 
           <div class="quick-bar">
-            <input class="input" id="adminCoachSearch" type="search" placeholder="강사 이름·소속 탁구장·레슨명 검색" style="max-width:280px; height:36px;" />
+            <input class="input" id="adminCoachSearch" type="search" placeholder="강사 이름·이메일·소속 탁구장·레슨명 검색" style="max-width:300px; height:38px;" />
           </div>
         </div>
 
@@ -217,30 +258,33 @@
 
       <!-- ================= COACH / STUDENT WORKSPACE ================= -->
       <div id="regularWorkspace" class="stack-14">
-        <!-- Live Timer + Side Card -->
+        <!-- Scoreboard Hero: Live Timer + Side Summary Card -->
         <section class="hero-grid" id="heroSection">
           <div class="live-card" id="liveCard">
-            <div class="live-top">
-              <span class="live-badge" id="liveBadge">대기 중</span>
-              <span class="live-clock tabular" id="liveClock">현재 --:--:--</span>
-            </div>
-            <div class="live-main">
-              <div class="live-timer tabular" id="liveTimer">00:00</div>
-              <div class="live-who">
-                <strong id="liveTarget">진행 중인 레슨 없음</strong>
-                <span id="liveMeta">정시 15분 단위로 운영됩니다.</span>
+            <div class="live-card-pattern" aria-hidden="true"></div>
+            <div class="live-card-content">
+              <div class="live-top">
+                <span class="live-badge" id="liveBadge">대기 중</span>
+                <span class="live-clock tabular" id="liveClock">현재 --:--:--</span>
               </div>
+              <div class="live-main">
+                <div class="live-timer tabular" id="liveTimer">00:00</div>
+                <div class="live-who">
+                  <strong id="liveTarget">진행 중인 레슨 없음</strong>
+                  <span id="liveMeta">정시 15분 단위로 운영됩니다.</span>
+                </div>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="liveProgress" style="width:0%;"></div>
+              </div>
+              <div class="live-actions hidden" id="liveInstActions"></div>
             </div>
-            <div class="progress-track">
-              <div class="progress-fill" id="liveProgress" style="width:0%;"></div>
-            </div>
-            <div class="live-actions hidden" id="liveInstActions"></div>
           </div>
 
           <div class="side-card" id="sideHeroCard"></div>
         </section>
 
-        <!-- Elevated High-Visibility Navigation Tabs -->
+        <!-- High-Visibility Segmented Navigation Tabs (Desktop & Tablet) -->
         <nav class="main-tabs" id="mainTabs">
           <button class="mtab" id="tabScheduleBtn" type="button">
             <span>📅 오늘 시간표</span>
@@ -257,7 +301,7 @@
 
         <!-- ================= SCHEDULE TAB ================= -->
         <section id="scheduleSection">
-          <div class="card">
+          <div class="card card-elevated">
             <div class="toolbar">
               <div class="date-nav">
                 <button class="btn btn-sm" id="prevDayBtn" type="button">◀ 전날</button>
@@ -284,15 +328,14 @@
             </div>
 
             <div class="legend-bar">
-              <span>⬜ 빈 칸(15분)</span>
-              <span>🟩 예약됨</span>
-              <span>🟨 지연</span>
-              <span>🟥 지각</span>
-              <span>❌ 결석</span>
-              <span>🚫 결강</span>
-              <span>🟦 진행 중</span>
-              <span>⏹ 완료</span>
-              <span class="legend-right">기본 휴식 0분 (수동 휴식·지연 공유)</span>
+              <span class="legend-chip"><i class="lg-dot lg-empty"></i>빈 칸(15분)</span>
+              <span class="legend-chip"><i class="lg-dot lg-booked"></i>예약됨</span>
+              <span class="legend-chip"><i class="lg-dot lg-delay"></i>지연</span>
+              <span class="legend-chip"><i class="lg-dot lg-late"></i>지각·결석</span>
+              <span class="legend-chip"><i class="lg-dot lg-cancel"></i>결강</span>
+              <span class="legend-chip"><i class="lg-dot lg-active"></i>진행 중</span>
+              <span class="legend-chip"><i class="lg-dot lg-done"></i>완료</span>
+              <span class="legend-right">정시 15분 · 기본 휴식 0분</span>
             </div>
           </div>
 
@@ -310,7 +353,6 @@
               <button class="btn btn-emerald-solid" id="addStudentBtn" type="button">+ 새 수강생 등록</button>
             </div>
 
-            <!-- Scope Switcher: Current Lesson vs All My Students -->
             <div class="seg-tabs students-scope-tabs" style="margin-top:12px;">
               <button class="seg-tab active" id="scopeCurrentLessonBtn" type="button">📌 현재 레슨 수강생</button>
               <button class="seg-tab" id="scopeAllStudentsBtn" type="button">📋 내 전체 수강생</button>
@@ -324,7 +366,7 @@
             </div>
 
             <div class="quick-bar">
-              <input class="input" id="studentSearchInput" type="search" placeholder="이름·연락처·부수·메모 검색" style="max-width:250px; height:36px;" />
+              <input class="input" id="studentSearchInput" type="search" placeholder="이름·연락처·부수·메모 검색" style="max-width:260px; height:38px;" />
               <select class="select filter-sel" id="studentStatusFilter">
                 <option value="all">전체 상태</option>
                 <option value="active">활동 중</option>
@@ -338,7 +380,7 @@
 
         <!-- ================= CALENDAR TAB ================= -->
         <section id="calendarSection" class="hidden">
-          <div class="card">
+          <div class="card card-elevated">
             <div class="toolbar">
               <div class="date-nav">
                 <button class="btn btn-sm" id="prevMonthBtn" type="button">◀ 이전 달</button>
@@ -396,7 +438,7 @@
 
           <div class="card day-detail-card" id="calDayDetailCard">
             <div class="toolbar">
-              <strong id="calSelectedDateTitle" style="font-size:15px;">날짜를 선택하세요</strong>
+              <strong id="calSelectedDateTitle" style="font-size:15.5px;">날짜를 선택하세요</strong>
               <button class="btn btn-sm btn-indigo hidden" id="addManualLogBtn" type="button">+ 수동 기록 (완료/결석/결강)</button>
             </div>
             <div class="log-list" id="calDayLogsList"></div>
@@ -404,6 +446,26 @@
         </section>
       </div>
     </main>
+
+    <!-- ================= MOBILE PWA BOTTOM NAVIGATION ================= -->
+    <nav class="mobile-bottom-nav hidden" id="mobileBottomNav" aria-label="하단 메뉴">
+      <button class="mb-item active" id="mbTabSchedule" type="button">
+        <span class="mb-icon">📅</span>
+        <span class="mb-label">시간표</span>
+      </button>
+      <button class="mb-item hidden" id="mbTabStudents" type="button">
+        <span class="mb-icon">👥<em class="mb-count" id="mbStudentsCount">0</em></span>
+        <span class="mb-label">수강생</span>
+      </button>
+      <button class="mb-item" id="mbTabCalendar" type="button">
+        <span class="mb-icon">🗓️</span>
+        <span class="mb-label">월간달력</span>
+      </button>
+      <button class="mb-item" id="mbTabSettings" type="button">
+        <span class="mb-icon">⚙️</span>
+        <span class="mb-label">설정</span>
+      </button>
+    </nav>
   </div>
 
   <!-- ================= VISUAL FLASH ALERT OVERLAY (MUTE-SAFE) ================= -->

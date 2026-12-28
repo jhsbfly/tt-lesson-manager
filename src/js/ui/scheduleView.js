@@ -24,6 +24,7 @@ import {
   toMin,
 } from "../utils.js";
 import { buildCoverage, computeDelayInfo, findFirstEmptySlot, getNextBooked } from "../scheduleLogic.js";
+import { getPushStatus, sendOSNotification } from "../pushNotifications.js";
 import {
   cancelActiveTimerAndRestore,
   clearFullDayCancel,
@@ -71,16 +72,19 @@ export function renderHeaderAndLessonBar() {
     ? `${state.currentUser.name} 관리자`
     : `${state.currentUser.name} ${coach ? "강사" : "님"}`;
   document.getElementById("soundToggleBtn").textContent = state.soundOn ? "🔔 알림음" : "🔕 무음";
-  document.getElementById("soundToggleBtn").classList.toggle("hidden", admin);
-  const durSel = document.getElementById("alarmDurationSelect");
-  durSel.classList.toggle("hidden", admin);
-  durSel.value = String(state.alarmDurationSec ?? 10);
-  document.getElementById("soundTestBtn").classList.toggle("hidden", admin);
+  const pushBtn = document.getElementById("pushToggleBtn");
+  const pushSt = getPushStatus();
+  pushBtn.textContent = pushSt === "enabled" ? "🔔 푸시" : "🔕 푸시";
+  pushBtn.className = `cap-btn ${pushSt === "enabled" ? "cap-btn-push-on" : ""}`;
 
-  // Toggle Admin vs Regular workspace
+  const durSel = document.getElementById("alarmDurationSelect");
+  durSel.value = String(state.alarmDurationSec ?? 10);
+
+  // Toggle Admin vs Regular workspace & Mobile Bottom Nav
   document.getElementById("adminSection").classList.toggle("hidden", !admin);
   document.getElementById("regularWorkspace").classList.toggle("hidden", admin);
   document.getElementById("lessonBar").classList.toggle("hidden", admin);
+  document.getElementById("mobileBottomNav").classList.toggle("hidden", admin);
   if (admin) return;
 
   // Lesson Switcher Bar
@@ -114,6 +118,15 @@ export function renderHeaderAndLessonBar() {
   tSch.className = `mtab ${state.activeTab === "schedule" ? (coach ? "active-inst" : "active-stud") : ""}`;
   tStd.className = `mtab mtab-students ${coach ? "" : "hidden"} ${state.activeTab === "students" ? "active-emerald" : ""}`;
   tCal.className = `mtab ${state.activeTab === "calendar" ? (coach ? "active-inst" : "active-stud") : ""}`;
+
+  // Mobile Bottom Nav active state
+  const mbSch = document.getElementById("mbTabSchedule");
+  const mbStd = document.getElementById("mbTabStudents");
+  const mbCal = document.getElementById("mbTabCalendar");
+  document.getElementById("mbStudentsCount").textContent = `${curLessonStudCount}`;
+  mbSch.className = `mb-item ${state.activeTab === "schedule" ? (coach ? "active inst" : "active") : ""}`;
+  mbStd.className = `mb-item ${coach ? "" : "hidden"} ${state.activeTab === "students" ? "active emerald" : ""}`;
+  mbCal.className = `mb-item ${state.activeTab === "calendar" ? (coach ? "active inst" : "active") : ""}`;
 
   document.getElementById("heroSection").classList.toggle("hidden", state.activeTab === "students");
   document.getElementById("scheduleSection").classList.toggle("hidden", state.activeTab !== "schedule");
@@ -256,6 +269,11 @@ export function updateLiveClockAndTimer() {
         state.lastAlertEndTs = Number(t.endTs);
         const durSec = Number(state.alarmDurationSec ?? 10);
         playChime("break", state.soundOn, durSec);
+        sendOSNotification({
+          title: "☕ 휴식 시간 종료",
+          body: "다음 수강생 레슨을 시작해 주세요.",
+          tag: "tt-break-end",
+        });
         showVisualFlashAlert({
           kind: "break",
           title: "휴식 시간이 종료되었습니다!",
@@ -292,6 +310,11 @@ export function updateLiveClockAndTimer() {
     state.lastAlertEndTs = Number(t.endTs);
     const durSec = Number(state.alarmDurationSec ?? 10);
     playChime("lesson", state.soundOn, durSec);
+    sendOSNotification({
+      title: "🔔 레슨 시간 종료!",
+      body: `${t.studentName || "수강생"}님 (${t.times || 1}타임) 레슨이 종료되었습니다.`,
+      tag: "tt-lesson-end",
+    });
     showVisualFlashAlert({
       kind: "lesson",
       title: "레슨 시간이 종료되었습니다!",
@@ -308,7 +331,7 @@ export function updateLiveClockAndTimer() {
     badge.textContent = "일시정지";
   } else {
     badge.className = "live-badge lesson";
-    badge.textContent = `레슨 진행 중 · ${t.times}타임`;
+    badge.innerHTML = `<span class="dot dot-pulse"></span>레슨 진행 중 · ${Number(t.times) === 2 ? 2 : 1}타임`;
   }
 
   target.textContent = `${t.studentName}님 레슨 중`;
@@ -510,7 +533,12 @@ export function renderScheduleGrid() {
   const coach = isCoach();
   const rows = [];
 
+  const nowDate = new Date();
+  const isTodaySelected = state.selectedDate === localDateStr(nowDate);
+  const currentHour = nowDate.getHours();
+
   for (let h = sh; h < eh; h++) {
+    const isCurHour = isTodaySelected && h === currentHour;
     const cards = [];
     for (const mm of [0, 15, 30, 45]) {
       const k = `${pad(h)}:${pad(mm)}`;
@@ -586,8 +614,8 @@ export function renderScheduleGrid() {
       }
     }
     rows.push(`
-      <div class="hour-row">
-        <div class="hour-label tabular"><strong>${pad(h)}시</strong><span>4타임</span></div>
+      <div class="hour-row ${isCurHour ? "is-current-hour" : ""}">
+        <div class="hour-label tabular"><strong>${pad(h)}시</strong><span>${isCurHour ? "현재" : "4타임"}</span></div>
         <div class="slots-grid">${cards.join("")}</div>
       </div>
     `);

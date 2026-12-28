@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
       "process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET": JSON.stringify(env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || ""),
       "process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": JSON.stringify(env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || ""),
       "process.env.EXPO_PUBLIC_FIREBASE_APP_ID": JSON.stringify(env.EXPO_PUBLIC_FIREBASE_APP_ID || ""),
+      "process.env.EXPO_PUBLIC_FIREBASE_VAPID_KEY": JSON.stringify(env.EXPO_PUBLIC_FIREBASE_VAPID_KEY || ""),
     },
     build: {
       outDir: "dist",

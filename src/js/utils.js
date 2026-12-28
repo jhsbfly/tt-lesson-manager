@@ -427,3 +427,26 @@ export async function syncScreenWakeLock(shouldKeepAwake) {
     updateWakeLockBadge();
   }
 }
+
+
+const AVATAR_PALETTES = [
+  { bg: "#ccfbf1", fg: "#0f766e" },
+  { bg: "#e0e7ff", fg: "#3730a3" },
+  { bg: "#fef3c7", fg: "#b45309" },
+  { bg: "#ffe4e6", fg: "#be123c" },
+  { bg: "#e0f2fe", fg: "#0369a1" },
+  { bg: "#ede9fe", fg: "#6d28d9" },
+  { bg: "#dcfce7", fg: "#15803d" },
+  { bg: "#ffedd5", fg: "#c2410c" },
+];
+
+export function getAvatarMeta(name) {
+  const clean = String(name || "?").trim();
+  const initial = clean ? clean.slice(0, 1) : "?";
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  }
+  const palette = AVATAR_PALETTES[hash % AVATAR_PALETTES.length];
+  return { initial, bg: palette.bg, fg: palette.fg };
+}

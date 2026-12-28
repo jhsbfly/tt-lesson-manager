@@ -20,11 +20,11 @@ import {
   genId,
   getDayKo,
   getLogType,
+  hideVisualFlashAlert,
   isBlockCancelLog,
   localDateStr,
   pad,
   sha256,
-  hideVisualFlashAlert,
   stopAlarm,
   syncScreenWakeLock,
   toast,
@@ -35,13 +35,21 @@ import {
 import { checkOverlap, computeDelayInfo, swapTwoBookings } from "./scheduleLogic.js";
 import {
   archiveLesson,
+  authAdminCreateEmailUser,
+  authRegisterEmail,
+  authSendPasswordReset,
+  authSignInEmail,
+  authSignOutToAnonymous,
+  authUpdateOwnPassword,
   clearWorkspaceSubs,
   deleteCoachDoc,
   deleteLogDoc,
   deleteStudentDoc,
   fetchStudentsOnce,
+  getAuthUid,
   mutateDayBookings,
   mutateDayDoc,
+  patchStudentFields,
   readDayDocOnce,
   refreshAdminStudentCounts,
   saveCoach,
@@ -56,6 +64,7 @@ import {
   unsubscribeMonthLogs,
   updateLessonFields,
 } from "./storage.js";
+import { syncFcmTokenIfAvailable } from "./pushNotifications.js";
 
 let triggerRender = () => {};
 export function setActionsRenderCallback(fn) {
@@ -73,7 +82,8 @@ export function selectLesson(lessonId, { updateUrl = true } = {}) {
       role: state.currentUser.role,
       id: state.currentUser.id,
       coachId: state.currentCoachId,
-      pinHash: state.currentUser.pinHash,
+      pinHash: state.currentUser.pinHash || "",
+      passwordHash: state.currentUser.passwordHash || "",
       lessonId,
     });
   }
@@ -86,6 +96,7 @@ export function selectLesson(lessonId, { updateUrl = true } = {}) {
   if (state.activeTab === "calendar" || state.activeTab === "students") {
     subscribeMonthLogs(lessonId, state.selectedMonth);
   }
+  syncFcmTokenIfAvailable();
   triggerRender();
 }
 
@@ -100,11 +111,12 @@ export function switchTab(tab) {
   triggerRender();
 }
 
-export function logoutUser() {
+export async function logoutUser() {
   saveSessionLocal(null);
   clearWorkspaceSubs();
   hideVisualFlashAlert();
   syncScreenWakeLock(false);
+  await authSignOutToAnonymous();
   state.currentUser = null;
   state.currentCoachId = "";
   state.bookings = {};
@@ -115,58 +127,92 @@ export function logoutUser() {
   triggerRender();
 }
 
-/* ===================== Super Admin Auth & Coach CRUD ===================== */
-export async function registerSuperAdmin({ name, pin }) {
+/* ===================== Super Admin Auth (Email + Password) & Coach CRUD ===================== */
+export async function registerSuperAdmin({ name, email, password }) {
   if (state.superAdmin) throw new Error("이미 최고 관리자가 등록되어 있습니다. 로그인해 주세요.");
-  const pinHash = await sha256(pin);
-  const obj = { id: "superadmin", name: name.trim(), pinHash, createdAt: Date.now() };
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanName = name.trim();
+  if (!cleanEmail || !cleanEmail.includes("@")) throw new Error("올바른 이메일을 입력해 주세요.");
+  if (password.length < 6) throw new Error("비밀번호는 6자 이상으로 입력해 주세요.");
+
+  const { uid } = await authRegisterEmail(cleanEmail, password);
+  const obj = {
+    id: "superadmin",
+    adminUid: uid,
+    name: cleanName,
+    email: cleanEmail,
+    ...(state.mode === "local" ? { passwordHash: await sha256(password) } : {}),
+    createdAt: Date.now(),
+  };
   await saveSuperAdmin(obj);
   state.currentUser = { ...obj, role: "superadmin" };
-  saveSessionLocal({ role: "superadmin", id: "superadmin", pinHash });
+  saveSessionLocal({ role: "superadmin", id: "superadmin", passwordHash: obj.passwordHash || "" });
   await refreshAdminStudentCounts();
   triggerRender();
 }
 
-export async function loginSuperAdmin({ name, pin }) {
+export async function loginSuperAdmin({ email, password }) {
   if (!state.superAdmin) throw new Error("등록된 최고 관리자가 없습니다. 먼저 최초 설정을 진행해 주세요.");
-  const pinHash = await sha256(pin);
-  if (state.superAdmin.name !== name.trim() || state.superAdmin.pinHash !== pinHash) {
-    throw new Error("최고 관리자 이름 또는 PIN 번호가 일치하지 않습니다.");
+  const cleanEmail = email.trim().toLowerCase();
+
+  if (state.mode === "cloud") {
+    const res = await authSignInEmail(cleanEmail, password);
+    if (state.superAdmin.adminUid !== res.uid) {
+      await authSignOutToAnonymous();
+      throw new Error("최고 관리자 권한이 없는 이메일 계정입니다.");
+    }
+    state.currentUser = { ...state.superAdmin, role: "superadmin" };
+  } else {
+    const pwHash = await sha256(password);
+    if ((state.superAdmin.email || "").toLowerCase() !== cleanEmail || state.superAdmin.passwordHash !== pwHash) {
+      throw new Error("최고 관리자 이메일 또는 비밀번호가 일치하지 않습니다.");
+    }
+    state.currentUser = { ...state.superAdmin, role: "superadmin" };
+    saveSessionLocal({ role: "superadmin", id: "superadmin", passwordHash: pwHash });
   }
-  state.currentUser = { ...state.superAdmin, role: "superadmin" };
-  saveSessionLocal({ role: "superadmin", id: "superadmin", pinHash });
   await refreshAdminStudentCounts();
   triggerRender();
 }
 
-export async function updateSuperAdminProfile({ name, newPin }) {
+export async function updateSuperAdminProfile({ name, newPassword }) {
   if (!isSuperAdmin() || !state.superAdmin) return;
+  if (newPassword) {
+    if (newPassword.length < 6) throw new Error("새 비밀번호는 6자 이상으로 입력해 주세요.");
+    await authUpdateOwnPassword(newPassword);
+  }
   const next = {
     ...state.superAdmin,
     name: name.trim() || state.superAdmin.name,
+    ...(state.mode === "local" && newPassword ? { passwordHash: await sha256(newPassword) } : {}),
   };
-  if (newPin) next.pinHash = await sha256(newPin);
   await saveSuperAdmin(next);
   state.currentUser = { ...next, role: "superadmin" };
-  saveSessionLocal({ role: "superadmin", id: "superadmin", pinHash: next.pinHash });
+  if (state.mode === "local") {
+    saveSessionLocal({ role: "superadmin", id: "superadmin", passwordHash: next.passwordHash || "" });
+  }
   toast("최고 관리자 정보가 저장되었습니다", "success");
   triggerRender();
 }
 
-export async function adminCreateCoach({ name, clubName, firstLessonTitle, startHour, endHour, pin }) {
+export async function adminCreateCoach({ name, email, clubName, firstLessonTitle, startHour, endHour, password }) {
   if (!isSuperAdmin()) return;
   const cleanName = name.trim();
+  const cleanEmail = email.trim().toLowerCase();
   if (!cleanName) throw new Error("강사 이름을 입력해 주세요.");
-  if (!pin || pin.length < 4 || pin.length > 6) throw new Error("초기 PIN은 숫자 4~6자리로 입력해 주세요.");
-  const dup = state.coaches.find((c) => c.name === cleanName && (c.clubName || "") === (clubName || "").trim());
-  if (dup) throw new Error("같은 이름·소속의 강사가 이미 등록되어 있습니다.");
+  if (!cleanEmail || !cleanEmail.includes("@")) throw new Error("강사 로그인 이메일을 올바르게 입력해 주세요.");
+  if (!password || password.length < 6) throw new Error("초기 비밀번호는 6자 이상으로 입력해 주세요.");
+  if (state.coaches.some((c) => (c.email || "").toLowerCase() === cleanEmail)) {
+    throw new Error("이미 등록된 강사 이메일입니다.");
+  }
 
-  const coachId = genId("coach");
+  const { uid } = await authAdminCreateEmailUser(cleanEmail, password);
   const coachObj = {
-    id: coachId,
+    id: uid,
+    authUid: uid,
+    email: cleanEmail,
     name: cleanName,
     clubName: (clubName || "").trim(),
-    pinHash: await sha256(pin),
+    ...(state.mode === "local" ? { passwordHash: await sha256(password) } : {}),
     createdAt: Date.now(),
   };
 
@@ -177,7 +223,8 @@ export async function adminCreateCoach({ name, clubName, firstLessonTitle, start
   await saveCoach(coachObj);
   await saveLesson({
     id: lessonId,
-    coachId,
+    coachId: uid,
+    coachAuthUid: uid,
     coachName: cleanName,
     clubName: coachObj.clubName,
     title: (firstLessonTitle || "기본 레슨반").trim(),
@@ -195,7 +242,7 @@ export async function adminCreateCoach({ name, clubName, firstLessonTitle, start
   toast(`${cleanName} 강사가 등록되었습니다`, "success");
 }
 
-export async function adminUpdateCoach({ coachId, name, clubName, newPin }) {
+export async function adminUpdateCoach({ coachId, name, clubName, newPassword }) {
   if (!isSuperAdmin()) return;
   const existing = state.coaches.find((c) => c.id === coachId);
   if (!existing) throw new Error("강사 정보를 찾을 수 없습니다.");
@@ -206,14 +253,23 @@ export async function adminUpdateCoach({ coachId, name, clubName, newPin }) {
     ...existing,
     name: cleanName,
     clubName: (clubName || "").trim(),
+    ...(state.mode === "local" && newPassword ? { passwordHash: await sha256(newPassword) } : {}),
     updatedAt: Date.now(),
   };
-  if (newPin) next.pinHash = await sha256(newPin);
   await saveCoach(next);
   for (const l of getCoachLessons(coachId)) {
     await updateLessonFields(l.id, { coachName: next.name, clubName: next.clubName });
   }
   toast(`${cleanName} 강사 정보가 수정되었습니다`, "success");
+}
+
+export async function sendCoachPasswordReset(email) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    throw new Error("비밀번호를 재설정할 이메일을 입력해 주세요.");
+  }
+  await authSendPasswordReset(cleanEmail);
+  toast(`${cleanEmail}로 비밀번호 재설정 메일을 발송했습니다.`, "success");
 }
 
 export async function adminDeleteCoach(coachId) {
@@ -242,18 +298,22 @@ export async function adminArchiveLesson(lessonId) {
   toast(`[${l.title}] 레슨이 삭제되었습니다`, "info");
 }
 
-/* ===================== Coach & Student Auth Actions ===================== */
-export async function registerCoach({ name, clubName, firstLessonTitle, startHour, endHour, pin }) {
-  const dup = state.coaches.find((c) => c.name === name && (c.clubName || "") === (clubName || ""));
-  if (dup) throw new Error("같은 이름·소속의 강사가 이미 등록되어 있습니다. 로그인 탭을 이용해 주세요.");
+/* ===================== Coach Auth (Email + Password) & Student Auth (Name + PIN) ===================== */
+export async function registerCoach({ name, email, clubName, firstLessonTitle, startHour, endHour, password }) {
+  const cleanName = name.trim();
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanName) throw new Error("강사 이름을 입력해 주세요.");
+  if (!cleanEmail || !cleanEmail.includes("@")) throw new Error("올바른 이메일을 입력해 주세요.");
+  if (password.length < 6) throw new Error("비밀번호는 6자 이상으로 입력해 주세요.");
 
-  const pinHash = await sha256(pin);
-  const coachId = genId("coach");
+  const { uid } = await authRegisterEmail(cleanEmail, password);
   const coachObj = {
-    id: coachId,
-    name,
-    clubName: clubName || "",
-    pinHash,
+    id: uid,
+    authUid: uid,
+    email: cleanEmail,
+    name: cleanName,
+    clubName: (clubName || "").trim(),
+    ...(state.mode === "local" ? { passwordHash: await sha256(password) } : {}),
     createdAt: Date.now(),
   };
 
@@ -262,9 +322,10 @@ export async function registerCoach({ name, clubName, firstLessonTitle, startHou
   const lessonId = genId("lsn");
   const lessonObj = {
     id: lessonId,
-    coachId,
-    coachName: name,
-    clubName: clubName || "",
+    coachId: uid,
+    coachAuthUid: uid,
+    coachName: cleanName,
+    clubName: coachObj.clubName,
     title: firstLessonTitle || "기본 레슨반",
     startHour: sh,
     endHour: eh,
@@ -280,25 +341,33 @@ export async function registerCoach({ name, clubName, firstLessonTitle, startHou
   await saveCoach(coachObj);
   await saveLesson(lessonObj);
 
-  state.currentUser = { ...coachObj, role: "instructor", coachId };
-  state.currentCoachId = coachId;
+  state.currentUser = { ...coachObj, role: "instructor", coachId: uid };
+  state.currentCoachId = uid;
   state.currentLessonId = lessonId;
-  saveSessionLocal({ role: "instructor", id: coachId, coachId, pinHash, lessonId });
-  subscribeStudents(coachId);
+  saveSessionLocal({ role: "instructor", id: uid, coachId: uid, passwordHash: coachObj.passwordHash || "", lessonId });
+  subscribeStudents(uid);
   subscribeDay(lessonId, state.selectedDate);
+  syncFcmTokenIfAvailable();
   triggerRender();
 }
 
-export async function loginCoach({ coachId, name, pin }) {
-  const pinHash = await sha256(pin);
+export async function loginCoach({ email, password }) {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes("@")) throw new Error("이메일을 입력해 주세요.");
   let found = null;
-  if (coachId) {
-    found = state.coaches.find((c) => c.id === coachId && c.pinHash === pinHash);
+
+  if (state.mode === "cloud") {
+    const res = await authSignInEmail(cleanEmail, password);
+    found = state.coaches.find((c) => c.authUid === res.uid || c.id === res.uid);
+    if (!found) {
+      await authSignOutToAnonymous();
+      throw new Error("강사 계정이 등록되어 있지 않거나 삭제된 계정입니다.");
+    }
+  } else {
+    const pwHash = await sha256(password);
+    found = state.coaches.find((c) => (c.email || "").toLowerCase() === cleanEmail && c.passwordHash === pwHash);
+    if (!found) throw new Error("이메일 또는 비밀번호가 일치하지 않습니다.");
   }
-  if (!found) {
-    found = state.coaches.find((c) => c.name === name && c.pinHash === pinHash);
-  }
-  if (!found) throw new Error("강사 이름 또는 PIN 번호가 일치하지 않습니다.");
 
   const myLessons = getCoachLessons(found.id);
   let lessonId = myLessons[0]?.id || "";
@@ -310,6 +379,7 @@ export async function loginCoach({ coachId, name, pin }) {
     await saveLesson({
       id: lessonId,
       coachId: found.id,
+      coachAuthUid: found.authUid || found.id,
       coachName: found.name,
       clubName: found.clubName || "",
       title: "기본 레슨반",
@@ -324,9 +394,10 @@ export async function loginCoach({ coachId, name, pin }) {
   state.currentUser = { ...found, role: "instructor", coachId: found.id };
   state.currentCoachId = found.id;
   state.currentLessonId = lessonId;
-  saveSessionLocal({ role: "instructor", id: found.id, coachId: found.id, pinHash, lessonId });
+  saveSessionLocal({ role: "instructor", id: found.id, coachId: found.id, passwordHash: found.passwordHash || "", lessonId });
   subscribeStudents(found.id);
   subscribeDay(lessonId, state.selectedDate);
+  syncFcmTokenIfAvailable();
   triggerRender();
 }
 
@@ -340,6 +411,7 @@ export async function registerStudent({ lessonId, name, phone, level, pin }) {
   const pinHash = await sha256(pin);
   const studentObj = {
     id: genId("std"),
+    authUid: getAuthUid(),
     coachId: lesson.coachId,
     name,
     pinHash,
@@ -359,6 +431,7 @@ export async function registerStudent({ lessonId, name, phone, level, pin }) {
   saveSessionLocal({ role: "student", id: studentObj.id, coachId: lesson.coachId, pinHash, lessonId: lesson.id });
   subscribeStudents(lesson.coachId);
   subscribeDay(lesson.id, state.selectedDate);
+  syncFcmTokenIfAvailable();
   triggerRender();
 }
 
@@ -370,10 +443,19 @@ export async function loginStudent({ lessonId, name, pin }) {
   const found = roster.find((s) => s.name === name && s.pinHash === pinHash);
   if (!found) throw new Error("수강생 이름 또는 PIN 번호가 일치하지 않습니다.");
 
-  if (!Array.isArray(found.lessonIds) || !found.lessonIds.includes(lesson.id)) {
-    const nextIds = Array.from(new Set([...(found.lessonIds || []), lesson.id]));
-    await saveStudent(lesson.coachId, { ...found, lessonIds: nextIds });
+  const currentUid = getAuthUid();
+  const nextIds = Array.isArray(found.lessonIds)
+    ? Array.from(new Set([...found.lessonIds, lesson.id]))
+    : [lesson.id];
+
+  // Update only allowed student fields per hardened Firestore rules
+  if (found.authUid !== currentUid || !(found.lessonIds || []).includes(lesson.id)) {
+    await patchStudentFields(lesson.coachId, found.id, {
+      lessonIds: nextIds,
+      authUid: currentUid,
+    });
     found.lessonIds = nextIds;
+    found.authUid = currentUid;
   }
 
   state.currentUser = { ...found, role: "student" };
@@ -382,6 +464,7 @@ export async function loginStudent({ lessonId, name, pin }) {
   saveSessionLocal({ role: "student", id: found.id, coachId: lesson.coachId, pinHash, lessonId: lesson.id });
   subscribeStudents(lesson.coachId);
   subscribeDay(lesson.id, state.selectedDate);
+  syncFcmTokenIfAvailable();
   triggerRender();
 }
 
@@ -396,6 +479,7 @@ export async function createNewLesson({ title, startHour, endHour, weekdaysLabel
   await saveLesson({
     id,
     coachId: state.currentCoachId,
+    coachAuthUid: coach?.authUid || getAuthUid(),
     coachName: coach?.name || state.currentUser.name,
     clubName: coach?.clubName || state.currentUser.clubName || "",
     title: title.trim(),
@@ -433,17 +517,21 @@ export async function deleteCurrentLesson() {
   toast("레슨이 삭제되었습니다", "info");
 }
 
-export async function updateCoachProfile({ name, clubName, newPin }) {
+export async function updateCoachProfile({ name, clubName, newPassword }) {
   if (!isCoach()) return;
   const coach = getCurrentCoach();
   if (!coach) return;
+  if (newPassword) {
+    if (newPassword.length < 6) throw new Error("새 비밀번호는 6자 이상으로 입력해 주세요.");
+    await authUpdateOwnPassword(newPassword);
+  }
   const patch = {
     ...coach,
     name: name.trim() || coach.name,
     clubName: clubName.trim(),
+    ...(state.mode === "local" && newPassword ? { passwordHash: await sha256(newPassword) } : {}),
     updatedAt: Date.now(),
   };
-  if (newPin) patch.pinHash = await sha256(newPin);
   await saveCoach(patch);
   for (const l of getCoachLessons(coach.id)) {
     await updateLessonFields(l.id, { coachName: patch.name, clubName: patch.clubName });
@@ -453,7 +541,7 @@ export async function updateCoachProfile({ name, clubName, newPin }) {
     role: "instructor",
     id: coach.id,
     coachId: coach.id,
-    pinHash: patch.pinHash,
+    passwordHash: patch.passwordHash || "",
     lessonId: state.currentLessonId,
   });
   toast("강사 정보가 저장되었습니다", "success");
@@ -472,6 +560,7 @@ export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, 
     if (!pin || pin.length < 4 || pin.length > 6) throw new Error("초기 PIN은 숫자 4~6자리로 입력해 주세요.");
     const newObj = {
       id: genId("std"),
+      authUid: "",
       coachId: state.currentCoachId,
       name: cleanName,
       pinHash: await sha256(pin),
@@ -791,6 +880,7 @@ export async function createBooking({ slotTime, times, studentId, studentName, m
     if (err) throw new Error(err);
     map[slotTime] = {
       id: genId("bk"),
+      ownerUid: getAuthUid(),
       startTime: slotTime,
       times,
       studentId: studentId || "",
@@ -1113,6 +1203,7 @@ export async function copyLastWeekSchedule() {
       if (!checkOverlap(map, s.startTime, Number(s.times) === 2 ? 2 : 1)) {
         map[s.startTime] = {
           id: genId("bk"),
+          ownerUid: getAuthUid(),
           startTime: s.startTime,
           times: Number(s.times) === 2 ? 2 : 1,
           studentId: s.studentId || "",
