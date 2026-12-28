@@ -964,3 +964,45 @@ td.num, th.num { text-align: right; }
   color: #92400e;
   border: 1px solid #f59e0b;
 }
+
+
+/* ================= Collapsible Top Banner (Keeps Lesson Bar & Mobile Audio Row Visible) ================= */
+.topbar.is-banner-hidden:not(.role-admin) .topbar-inner {
+  display: none;
+}
+.topbar.is-banner-hidden:not(.role-admin) .lesson-bar {
+  border-top: none;
+}
+.btn-banner-toggle {
+  background: var(--surface);
+  color: var(--text-muted);
+  border-color: var(--border-strong);
+}
+.btn-banner-toggle:hover:not(:disabled) {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.btn-banner-toggle.is-collapsed {
+  background: var(--indigo-soft);
+  color: var(--indigo-text);
+  border-color: #a5b4fc;
+}
+.topbar.role-stud .btn-banner-toggle.is-collapsed {
+  background: var(--teal-soft);
+  color: var(--teal-text);
+  border-color: #5eead4;
+}
+@media (max-width: 420px) {
+  .audio-capsule {
+    padding: 2px;
+    gap: 1px;
+  }
+  .cap-btn {
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+  .cap-select {
+    padding: 0 4px;
+    font-size: 11.5px;
+  }
+}

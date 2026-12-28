@@ -55,7 +55,8 @@ export function renderHeaderAndLessonBar() {
   const coach = isCoach();
   const lesson = getCurrentLesson();
 
-  document.getElementById("topbar").className = `topbar ${admin ? "role-admin" : coach ? "role-inst" : "role-stud"}`;
+  const hideTopBanner = !admin && Boolean(state.topBannerHidden);
+  document.getElementById("topbar").className = `topbar ${admin ? "role-admin" : coach ? "role-inst" : "role-stud"}${hideTopBanner ? " is-banner-hidden" : ""}`;
   document.getElementById("brandIcon").className = `brand-icon ${admin ? "admin" : coach ? "inst" : "stud"}`;
   document.getElementById("brandIcon").textContent = admin ? "🛡️" : coach ? "🎓" : "🏓";
   document.getElementById("headerTitle").textContent = admin
@@ -105,6 +106,14 @@ export function renderHeaderAndLessonBar() {
     .join("");
   document.getElementById("lessonBarLabel").textContent = coach ? `내 레슨 (${visibleLessons.length})` : "참여 레슨";
   document.getElementById("coachLessonBarActions").classList.toggle("hidden", !coach);
+
+  const toggleBannerBtn = document.getElementById("toggleTopBannerBtn");
+  if (toggleBannerBtn) {
+    const collapsed = Boolean(state.topBannerHidden);
+    toggleBannerBtn.textContent = collapsed ? "▼ 펼치기" : "▲ 감추기";
+    toggleBannerBtn.classList.toggle("is-collapsed", collapsed);
+    toggleBannerBtn.setAttribute("aria-expanded", String(!collapsed));
+  }
 
   // Live counts for prominent badges
   const curLessonStudCount = getStudentsForCurrentLesson().length;

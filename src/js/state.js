@@ -62,6 +62,13 @@ export const state = {
   selectedMonth: localMonthStr(),
   calSelectedDate: localDateStr(),
   soundOn: true,
+  topBannerHidden: (() => {
+    try {
+      return localStorage.getItem("ttm_v4_top_banner_hidden") === "1";
+    } catch (_) {
+      return false;
+    }
+  })(),
   alarmDurationSec: (() => {
     try {
       const saved = localStorage.getItem("ttm_v4_alarm_sec");

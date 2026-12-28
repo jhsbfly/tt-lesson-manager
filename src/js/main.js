@@ -196,6 +196,13 @@ function bindGlobalEvents() {
     const cur = getCurrentLesson();
     if (cur) openLessonFormModal(cur);
   };
+  document.getElementById("toggleTopBannerBtn").onclick = () => {
+    state.topBannerHidden = !state.topBannerHidden;
+    try {
+      localStorage.setItem("ttm_v4_top_banner_hidden", state.topBannerHidden ? "1" : "0");
+    } catch (_) {}
+    renderHeaderAndLessonBar();
+  };
 
   // Desktop & Mobile Bottom Tabs
   document.getElementById("tabScheduleBtn").onclick = () => switchTab("schedule");
