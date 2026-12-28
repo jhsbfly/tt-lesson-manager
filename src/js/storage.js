@@ -91,6 +91,7 @@ export async function authRegisterEmail(email, password) {
   if (state.mode !== "cloud") return { uid: `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, email };
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
+    if (state.syncStatus === "error" || !unsubCoaches) subscribeDirectory();
     return { uid: cred.user.uid, email: cred.user.email || email };
   } catch (err) {
     throw new Error(mapAuthError(err));
@@ -101,6 +102,7 @@ export async function authSignInEmail(email, password) {
   if (state.mode !== "cloud") return null;
   try {
     const cred = await signInWithEmailAndPassword(auth, email, password);
+    if (state.syncStatus === "error" || !unsubCoaches) subscribeDirectory();
     return { uid: cred.user.uid, email: cred.user.email || email };
   } catch (err) {
     throw new Error(mapAuthError(err));
@@ -156,10 +158,20 @@ export async function authSignOutToAnonymous() {
   if (state.mode !== "cloud" || !auth) return;
   try {
     if (auth.currentUser && !auth.currentUser.isAnonymous) {
+      clearWorkspaceSubs();
+      clearDirectorySubs();
+      state.syncStatus = "connecting";
+      state.syncError = "";
       await signOut(auth);
       await signInAnonymously(auth);
+      subscribeDirectory();
     }
-  } catch (_) {}
+  } catch (err) {
+    state.syncStatus = "error";
+    state.syncError = `인증 전환 오류: ${err?.code || err?.message || "알 수 없는 오류"}`;
+    toast(state.syncError, "error");
+    onRender();
+  }
 }
 
 /* ===================== Firestore Paths ===================== */
@@ -310,10 +322,14 @@ export function clearWorkspaceSubs() {
   unsubStudents = unsubDay = unsubLogs = null;
 }
 
-export function subscribeDirectory() {
+export function clearDirectorySubs() {
   if (unsubAdmin) { unsubAdmin(); unsubAdmin = null; }
   if (unsubCoaches) { unsubCoaches(); unsubCoaches = null; }
   if (unsubLessons) { unsubLessons(); unsubLessons = null; }
+}
+
+export function subscribeDirectory() {
+  clearDirectorySubs();
 
   if (state.mode === "cloud") {
     unsubAdmin = onSnapshot(
@@ -342,6 +358,7 @@ export function subscribeDirectory() {
       (err) => {
         state.syncStatus = "error";
         state.syncError = `Firestore 연결 오류: ${err.code || err.message} (firestore.rules를 게시했는지 확인하세요)`;
+        toast(state.syncError, "error");
         onRender();
       }
     );
