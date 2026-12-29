@@ -6,7 +6,7 @@ self.addEventListener("push", (event) => {
     payload = {};
   }
   const n = payload.notification || payload.data || {};
-  const title = n.title || "탁구 레슨 라이브";
+  const title = n.title || "탁구레슨";
   const options = {
     body: n.body || "레슨 알림이 도착했습니다.",
     icon: "/icons/icon-192.png",

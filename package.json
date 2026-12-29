@@ -1,6 +1,6 @@
 {
   "name": "tt-lesson-manager",
-  "version": "4.5.0",
+  "version": "4.6.0",
   "private": true,
   "type": "module",
   "description": "멀티 강사·다중 레슨·수강생 관리·무음 대응 알람·PWA·웹푸시·보안 고도화 탁구 레슨 웹앱",

@@ -939,9 +939,18 @@ export function openStudentPinModal(student) {
 /* ===================== PWA iOS Install Guide Modal ===================== */
 export function openPwaInstallGuideModal() {
   const ios = isIOSDevice();
+  const iconPreview = `
+    <div style="display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:14px; background:var(--surface-tint); border:1.5px solid var(--border);">
+      <img src="/icons/icon-192.png" alt="탁구레슨 앱 아이콘" width="54" height="54" style="border-radius:13px; box-shadow:0 4px 12px rgba(15,23,42,0.16); flex-shrink:0;" />
+      <div>
+        <div style="font-weight:800; font-size:15px;">탁구레슨</div>
+        <div class="field-hint">홈 화면에 이 아이콘과 이름으로 바로가기가 설치됩니다.</div>
+      </div>
+    </div>
+  `;
   openModal(
     "📲 홈 화면에 앱 설치 안내",
-    ios
+    iconPreview + (ios
       ? `
         <div class="detail-box">
           <strong>아이폰 (Safari) 설치 방법</strong>
@@ -959,7 +968,7 @@ export function openPwaInstallGuideModal() {
           <div>3. 설치 후 바탕화면 아이콘으로 실행하면 앱처럼 빠르게 이용할 수 있습니다.</div>
           <div class="field-hint">※ 카카오톡/네이버 인앱 브라우저에서는 설치가 제한되므로 반드시 크롬 또는 사파리에서 열어 주세요.</div>
         </div>
-      `,
+      `),
     `<button class="btn btn-primary" id="pwaGuideCloseBtn" type="button">확인</button>`
   );
   document.getElementById("pwaGuideCloseBtn").onclick = closeModal;

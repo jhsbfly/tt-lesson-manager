@@ -118,7 +118,7 @@ export async function syncFcmTokenIfAvailable() {
         const n = payload?.notification || payload?.data || {};
         if (n.title || n.body) {
           sendOSNotification({
-            title: n.title || "탁구 레슨 라이브",
+            title: n.title || "탁구레슨",
             body: n.body || "",
             tag: n.tag || "tt-fcm-fg",
           });

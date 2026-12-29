@@ -1,10 +1,16 @@
-const CACHE_NAME = "tt-lesson-live-v4-5";
+const CACHE_NAME = "tt-lesson-live-v4-6";
 const PRECACHE_URLS = [
   "/",
   "/index.html",
   "/manifest.webmanifest",
+  "/favicon.ico",
+  "/icons/icon.svg",
+  "/icons/favicon-32.png",
   "/icons/icon-192.png",
-  "/icons/icon-512.png"
+  "/icons/icon-512.png",
+  "/icons/icon-maskable-192.png",
+  "/icons/icon-maskable-512.png",
+  "/icons/apple-touch-icon.png"
 ];
 
 self.addEventListener("install", (event) => {
@@ -68,10 +74,10 @@ self.addEventListener("push", (event) => {
   try {
     payload = event.data ? event.data.json() : {};
   } catch (_) {
-    payload = { notification: { title: "탁구 레슨 라이브", body: event.data?.text() || "새 알림이 도착했습니다." } };
+    payload = { notification: { title: "탁구레슨", body: event.data?.text() || "새 알림이 도착했습니다." } };
   }
   const n = payload.notification || payload.data || {};
-  const title = n.title || "탁구 레슨 라이브";
+  const title = n.title || "탁구레슨";
   const options = {
     body: n.body || "실시간 레슨 현황을 확인해 주세요.",
     icon: "/icons/icon-192.png",

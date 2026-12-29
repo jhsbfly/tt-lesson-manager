@@ -60,8 +60,8 @@ export function renderHeaderAndLessonBar() {
   document.getElementById("brandIcon").className = `brand-icon ${admin ? "admin" : coach ? "inst" : "stud"}`;
   document.getElementById("brandIcon").textContent = admin ? "🛡️" : coach ? "🎓" : "🏓";
   document.getElementById("headerTitle").textContent = admin
-    ? "탁구 레슨 라이브 · 최고 관리자"
-    : lesson?.title || "탁구 레슨 라이브";
+    ? "탁구레슨 · 관리자"
+    : lesson?.title || "탁구레슨";
 
   const rb = document.getElementById("headerRoleBadge");
   rb.className = `pill ${admin ? "pill-admin" : coach ? "pill-inst" : "pill-stud"}`;
