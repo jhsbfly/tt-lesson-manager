@@ -320,8 +320,10 @@
               </div>
               <div class="inline-wrap">
                 <span class="badge badge-teal" id="daySummaryBadge">대기 0 · 완료 0</span>
+                <button class="btn btn-sm btn-emerald-solid hidden" id="fillRegularDayBtn" type="button" title="등록된 정기레슨 수강생을 이 날짜 빈 칸에 자동 채우기">📌 정기 채우기</button>
+                <button class="btn btn-sm btn-indigo hidden" id="fillRegularWeekBtn" type="button" title="이번 주 / 다음 주 정기레슨 일괄 자동 생성">📅 주간 일괄</button>
                 <button class="btn btn-sm btn-violet-soft hidden" id="dayCancelBtn" type="button">🚫 결강 설정</button>
-                <button class="btn btn-sm btn-indigo hidden" id="copyLastWeekBtn" type="button">지난주 복사</button>
+                <button class="btn btn-sm hidden" id="copyLastWeekBtn" type="button">지난주 복사</button>
                 <button class="btn btn-sm btn-sky" id="copyTodayNoticeBtn" type="button">카톡 현황 복사</button>
               </div>
             </div>
@@ -376,6 +378,11 @@
 
             <div class="quick-bar">
               <input class="input" id="studentSearchInput" type="search" placeholder="이름·연락처·부수·메모 검색" style="max-width:260px; height:38px;" />
+              <select class="select filter-sel" id="studentTypeFilter">
+                <option value="all">전체 유형 (정기/일반)</option>
+                <option value="regular">📌 정기레슨</option>
+                <option value="normal">일반레슨</option>
+              </select>
               <select class="select filter-sel" id="studentStatusFilter">
                 <option value="all">전체 상태</option>
                 <option value="active">활동 중</option>

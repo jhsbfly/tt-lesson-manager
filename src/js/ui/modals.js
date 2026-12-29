@@ -13,14 +13,26 @@ import {
 import {
   buildDayOfMonthOptionsHtml,
   buildHourOptionsHtml,
+  buildSlotTimeOptionsHtml,
   copyText,
+  dayKo,
   esc,
   fmtClock,
   fmtCoachLabel,
   fmtHMS,
+  formatRegularRule,
+  genId,
+  getAvatarMeta,
+  getDayKo,
+  getStudentRegularSchedules,
+  getWeekDatesFrom,
+  isRegularStudent,
+  normalizeRegularSchedules,
   pad,
+  sortWeekdays,
   toast,
   toMin,
+  WEEKDAY_ORDER,
 } from "../utils.js";
 import { checkOverlap, computeDelayInfo, swapTwoBookings } from "../scheduleLogic.js";
 import { mutateDayBookings } from "../storage.js";
@@ -35,6 +47,9 @@ import {
   createBooking,
   createNewLesson,
   deleteCurrentLesson,
+  fillRegularSchedulesForDate,
+  fillRegularSchedulesForWeek,
+  getRegularCandidatesForDate,
   markBookingAbsent,
   markSlotCancelled,
   pushBookingBackAsLate,
@@ -64,35 +79,216 @@ export function closeModal() {
   document.getElementById("modalFoot").innerHTML = "";
 }
 
-function getStudentDatalistOptions() {
-  const curLessonId = state.currentLessonId;
-  const active = state.students.filter((s) => s.status !== "paused");
-  const sorted = [...active].sort((a, b) => {
-    const aIn = (a.lessonIds || []).includes(curLessonId) ? 0 : 1;
-    const bIn = (b.lessonIds || []).includes(curLessonId) ? 0 : 1;
-    return aIn - bIn || String(a.name).localeCompare(String(b.name), "ko");
-  });
-  return sorted.map((s) => `<option value="${esc(s.name)}"></option>`).join("");
-}
-
-function renderCurrentLessonStudentChips(dataAttr) {
-  const activeCur = getStudentsForCurrentLesson().filter((s) => s.status !== "paused");
-  if (activeCur.length === 0) return "";
+/* ===================== Searchable Registered Student Picker ===================== */
+function renderStudentPickerHtml(prefix, { label = "등록 수강생 선택 *", allowManualGuest = true } = {}) {
   return `
-    <div style="margin-top:4px;">
-      <div class="field-hint" style="margin-bottom:4px;">현재 레슨 배정 수강생 (원클릭 선택):</div>
-      <div class="inline-wrap">
-        ${activeCur
-          .slice(0, 14)
-          .map((s) => `<button class="chip chip-student" ${dataAttr}="${esc(s.name)}" type="button">${esc(s.name)}${s.level ? `(${esc(s.level)})` : ""}</button>`)
-          .join("")}
+    <div class="sp-wrap" id="${prefix}_wrap">
+      <div class="sp-head">
+        <label for="${prefix}_search">${esc(label)}</label>
+        <div class="sp-scope-pills">
+          <button class="sp-pill active" id="${prefix}_scopeCur" type="button">현재 레슨</button>
+          <button class="sp-pill" id="${prefix}_scopeAll" type="button">전체 수강생</button>
+        </div>
       </div>
+
+      <div class="sp-search-row">
+        <input class="input sp-search" id="${prefix}_search" type="search" placeholder="🔍 수강생 이름·부수·연락처 검색..." autocomplete="off" />
+        <button class="btn btn-sm btn-emerald-soft" id="${prefix}_addNewBtn" type="button" title="사전 등록되지 않은 수강생 바로 등록">+ 신규등록</button>
+      </div>
+
+      <div class="sp-selected-bar hidden" id="${prefix}_selectedBar"></div>
+
+      <div class="sp-list" id="${prefix}_list" role="listbox" aria-label="등록 수강생 목록"></div>
+
+      ${allowManualGuest ? `
+        <div class="sp-guest-toggle-wrap">
+          <button class="sp-guest-link" id="${prefix}_guestToggle" type="button">+ 미등록 1회성(체험) 수강생 직접 입력</button>
+          <div class="hidden" id="${prefix}_guestWrap" style="margin-top:6px;">
+            <input class="input" id="${prefix}_guestInput" type="text" placeholder="임시 수강생 이름 입력 (예: 체험회원)" maxlength="20" />
+          </div>
+        </div>
+      ` : ""}
     </div>
   `;
 }
 
+function mountStudentPicker(prefix, { initialStudentId = "", onSelect = () => {}, onRequestNewStudent = null, onDoublePick = null } = {}) {
+  const curLessonId = state.currentLessonId;
+  const activeAll = (state.students || [])
+    .filter((s) => s.status !== "paused")
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), "ko"));
+  const activeCur = activeAll.filter((s) => (s.lessonIds || []).includes(curLessonId));
+
+  let scope = activeCur.length > 0 ? "current" : "all";
+  let selectedStudent = activeAll.find((s) => s.id === initialStudentId) || null;
+  if (selectedStudent && scope === "current" && !(selectedStudent.lessonIds || []).includes(curLessonId)) {
+    scope = "all";
+  }
+
+  const searchEl = document.getElementById(`${prefix}_search`);
+  const listEl = document.getElementById(`${prefix}_list`);
+  const selBarEl = document.getElementById(`${prefix}_selectedBar`);
+  const scopeCurBtn = document.getElementById(`${prefix}_scopeCur`);
+  const scopeAllBtn = document.getElementById(`${prefix}_scopeAll`);
+  const addNewBtn = document.getElementById(`${prefix}_addNewBtn`);
+  const guestToggleBtn = document.getElementById(`${prefix}_guestToggle`);
+  const guestWrapEl = document.getElementById(`${prefix}_guestWrap`);
+  const guestInputEl = document.getElementById(`${prefix}_guestInput`);
+
+  const updateSelectedBar = () => {
+    if (!selBarEl) return;
+    if (selectedStudent) {
+      const reg = isRegularStudent(selectedStudent, curLessonId);
+      const regRules = getStudentRegularSchedules(selectedStudent, curLessonId);
+      const regTxt = regRules.length ? ` · ${formatRegularRule(regRules[0])}` : "";
+      selBarEl.innerHTML = `
+        <span>✓ 선택됨: <strong>${esc(selectedStudent.name)}</strong>${selectedStudent.level ? ` (${esc(selectedStudent.level)})` : ""} <span class="badge ${reg ? "badge-regular" : "badge-slate"}">${reg ? "정기" : "일반"}</span><span class="field-hint">${esc(regTxt)}</span></span>
+        <button class="btn btn-xs" id="${prefix}_clearSel" type="button">해제</button>
+      `;
+      selBarEl.classList.remove("hidden");
+      document.getElementById(`${prefix}_clearSel`).onclick = () => {
+        selectedStudent = null;
+        renderList();
+        updateSelectedBar();
+        onSelect(null);
+      };
+    } else {
+      selBarEl.classList.add("hidden");
+      selBarEl.innerHTML = "";
+    }
+  };
+
+  const renderList = () => {
+    scopeCurBtn.textContent = `현재 레슨 (${activeCur.length})`;
+    scopeAllBtn.textContent = `전체 (${activeAll.length})`;
+    scopeCurBtn.classList.toggle("active", scope === "current");
+    scopeAllBtn.classList.toggle("active", scope === "all");
+
+    const q = (searchEl?.value || "").trim().toLowerCase();
+    const base = scope === "current" ? activeCur : activeAll;
+    const filtered = base.filter((s) => {
+      if (!q) return true;
+      const rulesTxt = getStudentRegularSchedules(s).map((r) => formatRegularRule(r)).join(" ");
+      return [s.name, s.level, s.phone, s.memo, rulesTxt].some((v) => String(v || "").toLowerCase().includes(q));
+    });
+
+    if (filtered.length === 0) {
+      const emptyHint =
+        activeAll.length === 0
+          ? "아직 사전 등록된 수강생이 없습니다.<br />우측 상단 <strong>+ 신규등록</strong> 버튼으로 수강생을 먼저 등록해 주세요."
+          : q
+          ? `"${esc(q)}" 검색 결과가 없습니다.`
+          : "현재 레슨에 배정된 수강생이 없습니다. <strong>전체</strong> 탭을 확인하거나 신규등록해 주세요.";
+      listEl.innerHTML = `<div class="sp-empty">${emptyHint}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map((s) => {
+        const av = getAvatarMeta(s.name);
+        const isSel = selectedStudent && selectedStudent.id === s.id;
+        const regRules = getStudentRegularSchedules(s, curLessonId);
+        const isReg = regRules.length > 0;
+        const subParts = [];
+        if (isReg) subParts.push(regRules.map((r) => formatRegularRule(r)).join(", "));
+        if (s.phone) subParts.push(s.phone);
+        if (s.memo) subParts.push(s.memo);
+
+        return `
+          <button class="sp-item ${isSel ? "is-selected" : ""}" type="button" data-sp-id="${esc(s.id)}">
+            <span class="sp-avatar" style="background:${av.bg}; color:${av.fg};">${esc(av.initial)}</span>
+            <div class="sp-info">
+              <div class="sp-name-row">
+                <strong>${esc(s.name)}</strong>
+                ${s.level ? `<span class="badge badge-teal">${esc(s.level)}</span>` : ""}
+                <span class="badge ${isReg ? "badge-regular" : "badge-slate"}">${isReg ? "정기" : "일반"}</span>
+              </div>
+              ${subParts.length ? `<div class="sp-sub">${esc(subParts.join(" · "))}</div>` : ""}
+            </div>
+            <span class="sp-check">${isSel ? "✓" : ""}</span>
+          </button>
+        `;
+      })
+      .join("");
+  };
+
+  scopeCurBtn.onclick = () => { scope = "current"; renderList(); };
+  scopeAllBtn.onclick = () => { scope = "all"; renderList(); };
+  searchEl.oninput = renderList;
+
+  listEl.onclick = (e) => {
+    const item = e.target.closest("[data-sp-id]");
+    if (!item) return;
+    const found = activeAll.find((s) => s.id === item.dataset.spId);
+    if (!found) return;
+    selectedStudent = found;
+    if (guestInputEl) guestInputEl.value = "";
+    renderList();
+    updateSelectedBar();
+    onSelect(found);
+  };
+
+  if (typeof onDoublePick === "function") {
+    listEl.ondblclick = (e) => {
+      const item = e.target.closest("[data-sp-id]");
+      if (!item) return;
+      const found = activeAll.find((s) => s.id === item.dataset.spId);
+      if (found) onDoublePick(found);
+    };
+  }
+
+  addNewBtn.onclick = () => {
+    if (typeof onRequestNewStudent === "function") {
+      onRequestNewStudent();
+    } else {
+      openStudentFormModal(null);
+    }
+  };
+
+  if (guestToggleBtn && guestWrapEl) {
+    guestToggleBtn.onclick = () => {
+      const willShow = guestWrapEl.classList.contains("hidden");
+      guestWrapEl.classList.toggle("hidden", !willShow);
+      if (willShow) {
+        selectedStudent = null;
+        renderList();
+        updateSelectedBar();
+        setTimeout(() => guestInputEl?.focus(), 30);
+      }
+    };
+  }
+
+  renderList();
+  updateSelectedBar();
+  setTimeout(() => searchEl?.focus(), 40);
+
+  return {
+    getValue() {
+      if (selectedStudent) {
+        return {
+          studentId: selectedStudent.id,
+          studentName: selectedStudent.name,
+          isRegular: isRegularStudent(selectedStudent, curLessonId),
+          student: selectedStudent,
+        };
+      }
+      const guestName = guestInputEl ? guestInputEl.value.trim() : "";
+      if (guestName) {
+        const exact = activeAll.find((s) => s.name === guestName);
+        return {
+          studentId: exact ? exact.id : "",
+          studentName: guestName,
+          isRegular: exact ? isRegularStudent(exact, curLessonId) : false,
+          student: exact || null,
+        };
+      }
+      return { studentId: "", studentName: "", isRegular: false, student: null };
+    },
+  };
+}
+
 /* ===================== Booking Modal ===================== */
-export function openBookingModal(slotTime) {
+export function openBookingModal(slotTime, preselectStudentId = "") {
   const coach = isCoach();
   const end1 = fmtClock(toMin(slotTime) + 15);
   const end2 = fmtClock(toMin(slotTime) + 30);
@@ -119,19 +315,14 @@ export function openBookingModal(slotTime) {
       </div>
 
       <div id="bkStudentFields" class="stack-12">
-        ${coach ? `
-          <div class="field">
-            <label for="bkNameInput">수강생 이름 *</label>
-            <input class="input" id="bkNameInput" list="bkStudList" placeholder="아래 배정 수강생 탭 또는 직접 입력" maxlength="20" />
-            <datalist id="bkStudList">${getStudentDatalistOptions()}</datalist>
-            ${renderCurrentLessonStudentChips("data-pick-bk")}
-          </div>
-        ` : `
-          <div class="detail-box">
-            <div>신청자: <strong>${esc(state.currentUser.name)}님</strong></div>
-            <div class="field-hint">완료·결석·결강 내역은 내 월간 달력에 자동 기록됩니다.</div>
-          </div>
-        `}
+        ${coach
+          ? renderStudentPickerHtml("bkSp", { label: "수강생 선택 (검색 가능) *", allowManualGuest: true })
+          : `
+            <div class="detail-box">
+              <div>신청자: <strong>${esc(state.currentUser.name)}님</strong></div>
+              <div class="field-hint">완료·결석·결강 내역은 내 월간 달력에 자동 기록됩니다.</div>
+            </div>
+          `}
         <div class="field">
           <label for="bkMemoInput">요청 메모 (선택)</label>
           <input class="input" id="bkMemoInput" type="text" placeholder="예: 백핸드 쇼트 교정, 5분 늦을 수 있음" maxlength="60" />
@@ -153,14 +344,33 @@ export function openBookingModal(slotTime) {
     `
   );
 
-  document.querySelectorAll("[data-pick-bk]").forEach((btn) => {
-    btn.onclick = () => { document.getElementById("bkNameInput").value = btn.dataset.pickBk; };
-  });
-
   const t1 = document.getElementById("bkT1");
   const t2 = document.getElementById("bkT2");
-  t1.onclick = () => { selTimes = 1; t1.classList.add("active"); t2.classList.remove("active"); };
-  t2.onclick = () => { if (!can2) return; selTimes = 2; t2.classList.add("active"); t1.classList.remove("active"); };
+  const setTimesUI = (val) => {
+    if (val === 2 && !can2) return;
+    selTimes = val;
+    t1.classList.toggle("active", val === 1);
+    t2.classList.toggle("active", val === 2);
+  };
+  t1.onclick = () => setTimesUI(1);
+  t2.onclick = () => setTimesUI(2);
+
+  let picker = null;
+  if (coach) {
+    picker = mountStudentPicker("bkSp", {
+      initialStudentId: preselectStudentId,
+      onSelect: (st) => {
+        if (!st) return;
+        const rules = getStudentRegularSchedules(st, state.currentLessonId);
+        if (rules.length > 0 && rules[0].times === 2 && can2) setTimesUI(2);
+      },
+      onRequestNewStudent: () => {
+        openStudentFormModal(null, {
+          onSaved: (created) => openBookingModal(slotTime, created?.id || ""),
+        });
+      },
+    });
+  }
 
   const mBook = document.getElementById("bkModeBook");
   const mBlock = document.getElementById("bkModeBlock");
@@ -194,16 +404,21 @@ export function openBookingModal(slotTime) {
 
       let sName = state.currentUser.name;
       let sId = state.currentUser.id;
-      if (coach) {
-        sName = document.getElementById("bkNameInput").value.trim();
-        if (!sName) { toast("수강생 이름을 입력해 주세요.", "error"); return; }
-        const matched = state.students.find((s) => s.name === sName);
-        sId = matched ? matched.id : "";
+      let isRegular = isRegularStudent(state.currentUser, state.currentLessonId);
+      if (coach && picker) {
+        const picked = picker.getValue();
+        if (!picked.studentName) {
+          toast("목록에서 수강생을 선택해 주세요.", "error");
+          return;
+        }
+        sName = picked.studentName;
+        sId = picked.studentId;
+        isRegular = picked.isRegular;
       }
       const memo = document.getElementById("bkMemoInput").value.trim();
       const isLate = coach ? Boolean(document.getElementById("bkLateChk")?.checked) : false;
 
-      await createBooking({ slotTime, times: selTimes, studentId: sId, studentName: sName, memo, isLate });
+      await createBooking({ slotTime, times: selTimes, studentId: sId, studentName: sName, memo, isLate, isRegular });
       closeModal();
     } catch (err) {
       toast(err.message, "error");
@@ -457,7 +672,7 @@ export function openDetailModal(slotTime) {
       <div class="detail-box ${statusMeta.box}">
         <div class="toolbar">
           <strong style="font-size:17px;">${esc(b.studentName)}</strong>
-          <span class="badge ${statusMeta.cls}">${statusMeta.label} · ${b.times}타임</span>
+          <div class="inline-row">${b.isRegular ? `<span class="badge badge-regular">정기레슨</span>` : `<span class="badge badge-slate">일반레슨</span>`}<span class="badge ${statusMeta.cls}">${statusMeta.label} · ${b.times}타임</span></div>
         </div>
         <div class="tabular">예약 시간: <strong>${b.startTime} ~ ${endHM}</strong></div>
         ${b.status === "booked" && info ? `<div class="tabular">예상 시작: <strong>${fmtClock(info.expStart)} ~ ${fmtClock(info.expEnd)}</strong> ${info.delayMin > 0 ? `<span class="badge badge-amber">+${info.delayMin}분 지연</span>` : `<span class="badge badge-emerald">정시 예정</span>`}</div>` : ""}
@@ -551,33 +766,67 @@ export function openDetailModal(slotTime) {
 }
 
 /* ===================== Walk-in, Delay Notice, Manual Log ===================== */
-export function openWalkinModal(times) {
+export function openWalkinModal(times = 1, preselectStudentId = "") {
+  let selTimes = Number(times) === 2 ? 2 : 1;
+
   openModal(
-    `현장 레슨 바로 시작 (${times}타임 · ${times * 15}분)`,
+    `레슨 시작 · 수강생 선택`,
     `
       <div class="field">
-        <label for="wiName">수강생 이름</label>
-        <input class="input" id="wiName" list="wiList" placeholder="이름 입력 (비워두면 '현장 레슨')" maxlength="20" />
-        <datalist id="wiList">${getStudentDatalistOptions()}</datalist>
-        ${renderCurrentLessonStudentChips("data-pick-wi")}
+        <label>레슨 시간</label>
+        <div class="seg-2">
+          <button class="seg-opt ${selTimes === 1 ? "active" : ""}" id="wiT1" type="button">1타임 · 15분</button>
+          <button class="seg-opt ${selTimes === 2 ? "active" : ""}" id="wiT2" type="button">2타임 · 30분</button>
+        </div>
       </div>
+      ${renderStudentPickerHtml("wiSp", { label: "사전 등록 수강생 선택 (검색 가능) *", allowManualGuest: true })}
+      <span class="field-hint">수강생을 선택하고 [▶ 레슨 시작]을 누르세요. (목록에서 더블클릭해도 바로 시작됩니다)</span>
     `,
     `
       <button class="btn" id="wiCancel" type="button">취소</button>
-      <button class="btn btn-indigo" id="wiGo" type="button">▶ 바로 시작</button>
+      <button class="btn btn-indigo" id="wiGo" type="button">▶ 레슨 시작 (${selTimes * 15}분)</button>
     `
   );
-  document.querySelectorAll("[data-pick-wi]").forEach((btn) => {
-    btn.onclick = () => { document.getElementById("wiName").value = btn.dataset.pickWi; };
-  });
-  setTimeout(() => document.getElementById("wiName")?.focus(), 40);
-  document.getElementById("wiCancel").onclick = closeModal;
-  document.getElementById("wiGo").onclick = async () => {
-    const name = document.getElementById("wiName").value.trim() || "현장 레슨";
-    const matched = state.students.find((s) => s.name === name);
-    closeModal();
-    await startLessonTimer({ studentId: matched?.id || "", studentName: name, times });
+
+  const wiT1 = document.getElementById("wiT1");
+  const wiT2 = document.getElementById("wiT2");
+  const wiGoBtn = document.getElementById("wiGo");
+  const syncTimes = (v) => {
+    selTimes = v;
+    wiT1.classList.toggle("active", v === 1);
+    wiT2.classList.toggle("active", v === 2);
+    wiGoBtn.textContent = `▶ 레슨 시작 (${selTimes * 15}분)`;
   };
+  wiT1.onclick = () => syncTimes(1);
+  wiT2.onclick = () => syncTimes(2);
+
+  const startPicked = async (picked) => {
+    if (!picked || !picked.studentName) {
+      toast("레슨을 시작할 수강생을 목록에서 선택해 주세요.", "error");
+      return;
+    }
+    closeModal();
+    await startLessonTimer({
+      studentId: picked.studentId || "",
+      studentName: picked.studentName,
+      times: selTimes,
+    });
+  };
+
+  const picker = mountStudentPicker("wiSp", {
+    initialStudentId: preselectStudentId,
+    onRequestNewStudent: () => {
+      openStudentFormModal(null, {
+        onSaved: (created) => openWalkinModal(selTimes, created?.id || ""),
+      });
+    },
+    onDoublePick: (st) => {
+      startPicked({ studentId: st.id, studentName: st.name });
+    },
+  });
+
+  document.getElementById("wiCancel").onclick = closeModal;
+  wiGoBtn.onclick = () => startPicked(picker.getValue());
 }
 
 export function openDelayNoticeModal() {
@@ -616,7 +865,7 @@ export function openDelayNoticeModal() {
   };
 }
 
-export function openManualLogModal() {
+export function openManualLogModal(preselectStudentId = "") {
   const lesson = getCurrentLesson();
   let rType = "lesson";
   openModal(
@@ -634,17 +883,6 @@ export function openManualLogModal() {
         <div class="field"><label>날짜</label><input class="input" id="mlDate" type="date" value="${state.calSelectedDate}" /></div>
         <div class="field"><label>시각</label><input class="input" id="mlTime" type="time" value="${pad(lesson?.startHour ?? 18)}:00" /></div>
       </div>
-      <div class="field-row">
-        <div class="field">
-          <label for="mlName">수강생 이름 *</label>
-          <input class="input" id="mlName" list="mlList" placeholder="수강생 이름" maxlength="20" />
-          <datalist id="mlList">${getStudentDatalistOptions()}</datalist>
-        </div>
-        <div class="field">
-          <label>타임</label>
-          <select class="select" id="mlTimes"><option value="1">1타임 (15분)</option><option value="2">2타임 (30분)</option></select>
-        </div>
-      </div>
       <div class="field hidden" id="mlCancelScopeWrap">
         <label>결강 범위</label>
         <select class="select" id="mlCancelScope">
@@ -652,9 +890,18 @@ export function openManualLogModal() {
           <option value="slot">특정 시간 부분 결강</option>
         </select>
       </div>
-      <div class="field">
-        <label id="mlReasonLabel">메모 (선택)</label>
-        <input class="input" id="mlMemo" type="text" placeholder="사유 또는 메모 입력" maxlength="60" />
+      <div id="mlStudentPickerWrap">
+        ${renderStudentPickerHtml("mlSp", { label: "수강생 선택 (검색 가능) *", allowManualGuest: true })}
+      </div>
+      <div class="field-row">
+        <div class="field" id="mlTimesWrap">
+          <label>타임</label>
+          <select class="select" id="mlTimes"><option value="1">1타임 (15분)</option><option value="2">2타임 (30분)</option></select>
+        </div>
+        <div class="field">
+          <label id="mlReasonLabel">메모 (선택)</label>
+          <input class="input" id="mlMemo" type="text" placeholder="사유 또는 메모 입력" maxlength="60" />
+        </div>
       </div>
       <label class="checkbox-row" id="mlLateWrap"><input id="mlLate" type="checkbox" /> 지각 여부</label>
     `,
@@ -664,17 +911,30 @@ export function openManualLogModal() {
     `
   );
 
+  const picker = mountStudentPicker("mlSp", {
+    initialStudentId: preselectStudentId,
+    onRequestNewStudent: () => {
+      openStudentFormModal(null, {
+        onSaved: (created) => openManualLogModal(created?.id || ""),
+      });
+    },
+  });
+
   const syncUI = () => {
+    const isDayCxl = rType === "cancel" && document.getElementById("mlCancelScope").value === "day";
     document.getElementById("mlTypeLesson").className = `seg-opt ${rType === "lesson" ? "active" : ""}`;
     document.getElementById("mlTypeAbsent").className = `seg-opt ${rType === "absent" ? "active-absent" : ""}`;
     document.getElementById("mlTypeCancel").className = `seg-opt ${rType === "cancel" ? "active-cancel" : ""}`;
     document.getElementById("mlLateWrap").classList.toggle("hidden", rType !== "lesson");
     document.getElementById("mlCancelScopeWrap").classList.toggle("hidden", rType !== "cancel");
+    document.getElementById("mlStudentPickerWrap").classList.toggle("hidden", isDayCxl);
+    document.getElementById("mlTimesWrap").classList.toggle("hidden", isDayCxl);
     document.getElementById("mlReasonLabel").textContent = rType === "lesson" ? "메모 (선택)" : "사유";
   };
   document.getElementById("mlTypeLesson").onclick = () => { rType = "lesson"; syncUI(); };
   document.getElementById("mlTypeAbsent").onclick = () => { rType = "absent"; syncUI(); };
   document.getElementById("mlTypeCancel").onclick = () => { rType = "cancel"; syncUI(); };
+  document.getElementById("mlCancelScope").onchange = syncUI;
   document.getElementById("mlCancel").onclick = closeModal;
 
   document.getElementById("mlSave").onclick = async () => {
@@ -682,11 +942,10 @@ export function openManualLogModal() {
     const tm = document.getElementById("mlTime").value || "18:00";
     const times = Number(document.getElementById("mlTimes").value) === 2 ? 2 : 1;
     const memoOrReason = document.getElementById("mlMemo").value.trim();
+    const picked = picker.getValue();
 
     if (rType === "cancel") {
       const scope = document.getElementById("mlCancelScope").value;
-      const sName = document.getElementById("mlName").value.trim();
-      const matched = state.students.find((s) => s.name === sName);
       await recordLog({
         id: scope === "day" ? `cancel_day_${d}` : undefined,
         recordType: "cancel",
@@ -694,8 +953,8 @@ export function openManualLogModal() {
         date: d,
         startTime: scope === "day" ? `${pad(lesson?.startHour ?? 18)}:00~${pad(lesson?.endHour ?? 22)}:00` : tm,
         times: scope === "day" ? 0 : times,
-        studentId: scope === "day" ? "" : matched?.id || "",
-        studentName: scope === "day" ? "전체 결강(휴강)" : sName || "강사 결강",
+        studentId: scope === "day" ? "" : picked.studentId || "",
+        studentName: scope === "day" ? "전체 결강(휴강)" : picked.studentName || "강사 결강",
         reason: memoOrReason || "강사 개인 사정",
       });
       toast("결강 기록이 달력에 저장되었습니다", "violet");
@@ -703,9 +962,7 @@ export function openManualLogModal() {
       return;
     }
 
-    const name = document.getElementById("mlName").value.trim();
-    if (!name) { toast("수강생 이름을 입력해 주세요.", "error"); return; }
-    const matched = state.students.find((s) => s.name === name);
+    if (!picked.studentName) { toast("목록에서 수강생을 선택해 주세요.", "error"); return; }
     await recordLog({
       recordType: rType,
       date: d,
@@ -714,14 +971,94 @@ export function openManualLogModal() {
       actualEndStr: rType === "lesson" ? fmtClock(toMin(tm) + times * 15).slice(0, 5) + ":00" : "",
       times,
       actualMin: rType === "lesson" ? times * 15 : 0,
-      studentId: matched?.id || "",
-      studentName: name,
+      studentId: picked.studentId || "",
+      studentName: picked.studentName,
       isLate: rType === "lesson" ? document.getElementById("mlLate").checked : false,
       reason: rType === "absent" ? memoOrReason || "개인 사정" : "",
       memo: rType === "lesson" ? memoOrReason : "",
     });
     toast(rType === "absent" ? "결석 기록 저장됨" : "완료 기록 저장됨", "success");
     closeModal();
+  };
+}
+
+/* ===================== Weekly Regular Schedule Bulk Fill Modal ===================== */
+export function openRegularBulkModal() {
+  if (!isCoach()) return;
+  const lesson = getCurrentLesson();
+  const thisWeek = getWeekDatesFrom(state.selectedDate, 0);
+  const nextWeek = getWeekDatesFrom(state.selectedDate, 1);
+
+  const byDow = {};
+  for (const d of WEEKDAY_ORDER) byDow[d] = [];
+  let totalRules = 0;
+
+  for (const s of state.students || []) {
+    if (!s || s.status === "paused") continue;
+    for (const r of getStudentRegularSchedules(s, state.currentLessonId)) {
+      totalRules++;
+      for (const d of r.days) {
+        if (byDow[d]) byDow[d].push({ name: s.name, startTime: r.startTime, times: r.times });
+      }
+    }
+  }
+  for (const d of WEEKDAY_ORDER) {
+    byDow[d].sort((a, b) => toMin(a.startTime) - toMin(b.startTime));
+  }
+
+  const previewRows = WEEKDAY_ORDER.map((d) => {
+    const list = byDow[d];
+    if (list.length === 0) return "";
+    const items = list.map((x) => `${x.startTime} ${esc(x.name)}(${x.times}T)`).join(", ");
+    return `<div class="reg-preview-row"><span class="badge badge-indigo">${dayKo[d]}요일</span><span class="tabular">${items}</span></div>`;
+  })
+    .filter(Boolean)
+    .join("");
+
+  const selectedDayCount = getRegularCandidatesForDate(state.selectedDate).length;
+
+  openModal(
+    `📅 정기레슨 주간 일괄 생성 (${lesson?.title || "현재 레슨"})`,
+    `
+      <div class="detail-box">
+        <strong>고정 요일·시간이 등록된 정기레슨 수강생만 빈 칸에 자동 채워집니다.</strong>
+        <span class="field-hint">이미 예약·완료된 시간과 강사 결강일은 덮어쓰지 않고 자동으로 건너뜁니다.</span>
+      </div>
+
+      <div class="field">
+        <label>이 레슨의 등록된 정기 스케줄 현황 (${totalRules}개 규칙)</label>
+        <div class="reg-preview-box">
+          ${previewRows || `<div class="field-hint" style="text-align:center; padding:10px 0;">등록된 정기레슨이 없습니다. [👥 수강생 관리]에서 고정 요일·시간을 먼저 등록해 주세요.</div>`}
+        </div>
+      </div>
+
+      <div class="stack-10">
+        <button class="btn btn-emerald-solid btn-block" id="rbFillDayBtn" type="button" ${totalRules === 0 ? "disabled" : ""}>
+          📌 선택 날짜만 채우기 (${state.selectedDate} · ${getDayKo(state.selectedDate)}요일 / ${selectedDayCount}건)
+        </button>
+        <button class="btn btn-indigo btn-block" id="rbFillThisWeekBtn" type="button" ${totalRules === 0 ? "disabled" : ""}>
+          📅 이번 주 전체 일괄 채우기 (${thisWeek[0].slice(5)} 월 ~ ${thisWeek[6].slice(5)} 일)
+        </button>
+        <button class="btn btn-sky btn-block" id="rbFillNextWeekBtn" type="button" ${totalRules === 0 ? "disabled" : ""}>
+          ⏭️ 다음 주 전체 일괄 채우기 (${nextWeek[0].slice(5)} 월 ~ ${nextWeek[6].slice(5)} 일)
+        </button>
+      </div>
+    `,
+    `<button class="btn" id="rbCloseBtn" type="button">닫기</button>`
+  );
+
+  document.getElementById("rbCloseBtn").onclick = closeModal;
+  document.getElementById("rbFillDayBtn").onclick = async () => {
+    closeModal();
+    await fillRegularSchedulesForDate(state.selectedDate);
+  };
+  document.getElementById("rbFillThisWeekBtn").onclick = async () => {
+    closeModal();
+    await fillRegularSchedulesForWeek(0, state.selectedDate);
+  };
+  document.getElementById("rbFillNextWeekBtn").onclick = async () => {
+    closeModal();
+    await fillRegularSchedulesForWeek(1, state.selectedDate);
   };
 }
 
@@ -797,11 +1134,16 @@ export function openLessonFormModal(editLesson = null) {
 }
 
 /* ===================== Student Add / Edit & PIN Reset Modals ===================== */
-export function openStudentFormModal(editStudent = null) {
+export function openStudentFormModal(editStudent = null, { onSaved = null } = {}) {
   if (!isCoach()) return;
   const isEdit = Boolean(editStudent);
   const myLessons = getCoachLessons(state.currentCoachId);
+  const curLesson = getCurrentLesson() || myLessons[0];
+  const lessonNameMap = Object.fromEntries(myLessons.map((l) => [l.id, l.title]));
   const assigned = new Set(editStudent?.lessonIds || [state.currentLessonId]);
+
+  let rules = normalizeRegularSchedules(editStudent?.regularSchedules);
+  let draftDays = new Set();
 
   openModal(
     isEdit ? `수강생 정보 수정 (${editStudent.name})` : "새 수강생 등록",
@@ -826,6 +1168,37 @@ export function openStudentFormModal(editStudent = null) {
           <input class="input tabular" id="sfQuota" type="number" min="0" max="60" value="${Number(editStudent?.monthlyQuota || 0)}" />
         </div>
       </div>
+
+      <!-- Regular Lesson Fixed Weekday & Time Builder -->
+      <div class="reg-editor-box">
+        <div class="toolbar">
+          <label style="font-size:13px; font-weight:800; color:var(--indigo-text);">📌 정기 레슨 고정 요일·시간 (선택)</label>
+          <span class="badge ${rules.length > 0 ? "badge-regular" : "badge-slate"}" id="sfRegTypeBadge">${rules.length > 0 ? "정기레슨" : "일반레슨"}</span>
+        </div>
+        <span class="field-hint">고정 요일·시간을 등록하면 <strong>정기레슨</strong>으로 자동 채우기가 가능하며, 비워 두면 <strong>일반레슨</strong>으로 진행됩니다.</span>
+
+        <div class="reg-rules-list" id="sfRegRulesList"></div>
+
+        <div class="reg-builder">
+          <div class="wd-chips" id="sfWdChips">
+            ${WEEKDAY_ORDER.map((d) => `<button class="wd-chip" data-sfwd="${d}" type="button">${dayKo[d]}</button>`).join("")}
+          </div>
+          <div class="reg-builder-row">
+            <select class="select" id="sfRegLesson" style="height:36px; font-size:12.5px;">
+              ${myLessons.map((l) => `<option value="${esc(l.id)}" ${l.id === curLesson?.id ? "selected" : ""}>${esc(l.title)}</option>`).join("")}
+            </select>
+            <select class="select tabular" id="sfRegTime" style="height:36px; font-size:13px; max-width:105px;">
+              ${buildSlotTimeOptionsHtml(curLesson?.startHour ?? 18, curLesson?.endHour ?? 22)}
+            </select>
+            <select class="select" id="sfRegTimes" style="height:36px; font-size:12.5px; max-width:105px;">
+              <option value="1">1타임(15분)</option>
+              <option value="2">2타임(30분)</option>
+            </select>
+            <button class="btn btn-sm btn-indigo" id="sfAddRegRuleBtn" type="button">+ 추가</button>
+          </div>
+        </div>
+      </div>
+
       <div class="field">
         <label for="sfCycleDay">수강생 개별 기준 시작일 (중간 등록 시)</label>
         <select class="select" id="sfCycleDay">${buildDayOfMonthOptionsHtml(editStudent?.cycleStartDay || 0, {
@@ -877,27 +1250,114 @@ export function openStudentFormModal(editStudent = null) {
     `
   );
 
+  const renderRegRules = () => {
+    const badge = document.getElementById("sfRegTypeBadge");
+    const isReg = rules.length > 0 || draftDays.size > 0;
+    badge.textContent = isReg ? "📌 정기레슨" : "일반레슨";
+    badge.className = `badge ${isReg ? "badge-regular" : "badge-slate"}`;
+
+    const listEl = document.getElementById("sfRegRulesList");
+    if (rules.length === 0) {
+      listEl.innerHTML = "";
+      return;
+    }
+    listEl.innerHTML = rules
+      .map(
+        (r) => `
+        <div class="reg-rule-item">
+          <span class="tabular">📌 ${esc(formatRegularRule(r, myLessons.length > 1 ? lessonNameMap : null))}</span>
+          <button class="btn btn-xs btn-rose" data-sf-delrule="${esc(r.id)}" type="button">삭제</button>
+        </div>
+      `
+      )
+      .join("");
+  };
+
+  const syncWdChips = () => {
+    document.querySelectorAll("[data-sfwd]").forEach((btn) => {
+      btn.classList.toggle("active", draftDays.has(Number(btn.dataset.sfwd)));
+    });
+    renderRegRules();
+  };
+
+  const commitDraftRule = ({ warnIfEmpty = false } = {}) => {
+    if (draftDays.size === 0) {
+      if (warnIfEmpty) toast("고정 요일을 하나 이상 선택해 주세요.", "error");
+      return false;
+    }
+    const lessonId = document.getElementById("sfRegLesson").value;
+    const startTime = document.getElementById("sfRegTime").value;
+    const times = Number(document.getElementById("sfRegTimes").value) === 2 ? 2 : 1;
+    rules.push({
+      id: genId("reg"),
+      lessonId,
+      days: sortWeekdays(Array.from(draftDays)),
+      startTime,
+      times,
+    });
+    // Also auto-check that lesson in assigned checkboxes
+    const chk = document.querySelector(`#sfLessonsList input[value="${lessonId}"]`);
+    if (chk) chk.checked = true;
+    draftDays = new Set();
+    syncWdChips();
+    return true;
+  };
+
+  document.getElementById("sfWdChips").onclick = (e) => {
+    const btn = e.target.closest("[data-sfwd]");
+    if (!btn) return;
+    const d = Number(btn.dataset.sfwd);
+    if (draftDays.has(d)) draftDays.delete(d);
+    else draftDays.add(d);
+    syncWdChips();
+  };
+
+  document.getElementById("sfRegLesson").onchange = (e) => {
+    const selL = myLessons.find((l) => l.id === e.target.value);
+    if (selL) {
+      document.getElementById("sfRegTime").innerHTML = buildSlotTimeOptionsHtml(selL.startHour, selL.endHour);
+    }
+  };
+
+  document.getElementById("sfAddRegRuleBtn").onclick = () => {
+    commitDraftRule({ warnIfEmpty: true });
+  };
+
+  document.getElementById("sfRegRulesList").onclick = (e) => {
+    const btn = e.target.closest("[data-sf-delrule]");
+    if (!btn) return;
+    rules = rules.filter((r) => r.id !== btn.dataset.sfDelrule);
+    renderRegRules();
+  };
+
+  renderRegRules();
+
   document.querySelectorAll("[data-sfday]").forEach((btn) => {
     btn.onclick = () => { document.getElementById("sfCycleDay").value = btn.dataset.sfday; };
   });
   document.getElementById("sfCancelBtn").onclick = closeModal;
   document.getElementById("sfSaveBtn").onclick = async () => {
+    // Capture any selected weekdays the coach picked without pressing '+ 추가'
+    if (draftDays.size > 0) commitDraftRule();
+
     const lessonIds = Array.from(document.querySelectorAll("#sfLessonsList input[type=checkbox]:checked")).map((c) => c.value);
     const pin = document.getElementById("sfPin").value.replace(/\D/g, "");
     try {
-      await upsertStudentByCoach({
+      const saved = await upsertStudentByCoach({
         id: editStudent?.id || "",
         name: document.getElementById("sfName").value,
         level: document.getElementById("sfLevel").value,
         phone: document.getElementById("sfPhone").value,
         monthlyQuota: document.getElementById("sfQuota").value,
         cycleStartDay: document.getElementById("sfCycleDay").value,
+        regularSchedules: rules,
         status: document.getElementById("sfStatus").value,
         memo: document.getElementById("sfMemo").value,
         lessonIds,
         pin,
       });
       closeModal();
+      if (typeof onSaved === "function" && saved) onSaved(saved);
     } catch (err) {
       toast(err.message, "error");
     }

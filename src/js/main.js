@@ -1,4 +1,3 @@
-
 import { getCurrentLesson, isCoach, isSuperAdmin, state } from "./state.js";
 import {
   addDays,
@@ -18,6 +17,7 @@ import { initStorage, setRenderCallback, subscribeDay } from "./storage.js";
 import {
   copyLastWeekSchedule,
   copyTodayNotice,
+  fillRegularSchedulesForDate,
   logoutUser,
   selectLesson,
   setActionsRenderCallback,
@@ -41,6 +41,7 @@ import {
   openCancelManageModal,
   openLessonFormModal,
   openPwaInstallGuideModal,
+  openRegularBulkModal,
   openSettingsModal,
 } from "./ui/modals.js";
 
@@ -232,6 +233,8 @@ function bindGlobalEvents() {
       subscribeDay(state.currentLessonId, state.selectedDate);
     }
   };
+  document.getElementById("fillRegularDayBtn").onclick = () => fillRegularSchedulesForDate(state.selectedDate);
+  document.getElementById("fillRegularWeekBtn").onclick = openRegularBulkModal;
   document.getElementById("dayCancelBtn").onclick = openCancelManageModal;
   document.getElementById("copyLastWeekBtn").onclick = copyLastWeekSchedule;
   document.getElementById("copyTodayNoticeBtn").onclick = copyTodayNotice;

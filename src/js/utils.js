@@ -552,3 +552,79 @@ export function buildDayOfMonthOptionsHtml(selectedDay, { includeInherit = false
   }
   return opts.join("");
 }
+
+
+/* ===================== Regular Lesson Schedule Helpers ===================== */
+export const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // 월~일 표시 순서
+
+export function sortWeekdays(days = []) {
+  const uniq = Array.from(new Set(days.map(Number).filter((d) => d >= 0 && d <= 6)));
+  return uniq.sort((a, b) => WEEKDAY_ORDER.indexOf(a) - WEEKDAY_ORDER.indexOf(b));
+}
+
+export function normalizeRegularSchedules(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const days = sortWeekdays(item.days || []);
+    const startTime = String(item.startTime || "").trim();
+    if (days.length === 0 || !/^\d{2}:\d{2}$/.test(startTime)) continue;
+    out.push({
+      id: item.id || genId("reg"),
+      lessonId: String(item.lessonId || ""),
+      days,
+      startTime,
+      times: Number(item.times) === 2 ? 2 : 1,
+    });
+  }
+  return out;
+}
+
+export function getStudentRegularSchedules(student, lessonId = null) {
+  const rules = normalizeRegularSchedules(student?.regularSchedules);
+  if (!lessonId) return rules;
+  return rules.filter((r) => !r.lessonId || r.lessonId === lessonId);
+}
+
+export function isRegularStudent(student, lessonId = null) {
+  return getStudentRegularSchedules(student, lessonId).length > 0;
+}
+
+export function formatRegularRule(rule, lessonNameMap = null) {
+  const daysTxt = sortWeekdays(rule.days || [])
+    .map((d) => dayKo[d] || "")
+    .filter(Boolean)
+    .join("·");
+  const timesTxt = Number(rule.times) === 2 ? "2타임" : "1타임";
+  const prefix = lessonNameMap && rule.lessonId && lessonNameMap[rule.lessonId]
+    ? `[${lessonNameMap[rule.lessonId]}] `
+    : "";
+  return `${prefix}${daysTxt} ${rule.startTime} (${timesTxt})`;
+}
+
+export function buildSlotTimeOptionsHtml(startHour = 18, endHour = 22, selectedTime = "") {
+  const sh = Math.max(6, Math.min(22, Number(startHour) || 18));
+  const eh = Math.max(sh + 1, Math.min(24, Number(endHour) || 22));
+  const opts = [];
+  for (let h = sh; h < eh; h++) {
+    for (const mm of [0, 15, 30, 45]) {
+      const val = `${pad(h)}:${pad(mm)}`;
+      opts.push(`<option value="${val}" ${val === selectedTime ? "selected" : ""}>${val}</option>`);
+    }
+  }
+  return opts.join("");
+}
+
+export function getWeekDatesFrom(refDateStr = localDateStr(), weekOffset = 0) {
+  const dt = parseDate(refDateStr);
+  const dow = dt.getDay(); // 0=Sun..6=Sat
+  const diffToMon = dow === 0 ? -6 : 1 - dow;
+  dt.setDate(dt.getDate() + diffToMon + weekOffset * 7);
+  const dates = [];
+  for (let i = 0; i < 7; i++) {
+    const cur = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + i, 12, 0, 0);
+    dates.push(localDateStr(cur));
+  }
+  return dates;
+}

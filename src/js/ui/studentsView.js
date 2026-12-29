@@ -1,5 +1,14 @@
 import { getCoachLessons, getCurrentLesson, getStudentsForCurrentLesson, isCoach, state } from "../state.js";
-import { esc, getAvatarMeta, getCurrentCycleRange, getEffectiveCycleStartDay, getLogType } from "../utils.js";
+import {
+  esc,
+  formatRegularRule,
+  getAvatarMeta,
+  getCurrentCycleRange,
+  getEffectiveCycleStartDay,
+  getLogType,
+  getStudentRegularSchedules,
+  isRegularStudent,
+} from "../utils.js";
 import { removeStudentByCoach, toggleStudentInCurrentLesson } from "../actions.js";
 import { openStudentFormModal, openStudentPinModal } from "./modals.js";
 
@@ -15,10 +24,11 @@ export function renderStudentsView() {
   const currentLessonStudents = getStudentsForCurrentLesson();
   const activeCnt = all.filter((s) => s.status !== "paused").length;
   const pausedCnt = all.filter((s) => s.status === "paused").length;
+  const regularCurCnt = currentLessonStudents.filter((s) => isRegularStudent(s, state.currentLessonId)).length;
 
   document.getElementById("studentsTitle").textContent = `👥 수강생 관리 · ${curLesson?.title || "레슨"}`;
   document.getElementById("studentsSubLabel").textContent =
-    `레슨 기본 기준일: 매월 ${lessonStartDay}일 · 수강생마다 개별 시작일(10일·15일 등)을 따로 설정할 수 있습니다.`;
+    `레슨 기준일 매월 ${lessonStartDay}일 · 고정 요일·시간을 등록하면 정기레슨(현재 ${regularCurCnt}명)으로 자동 채우기 됩니다.`;
 
   const curBtn = document.getElementById("scopeCurrentLessonBtn");
   const allBtn = document.getElementById("scopeAllStudentsBtn");
@@ -35,19 +45,25 @@ export function renderStudentsView() {
   const baseList = state.studentsScope === "current" ? currentLessonStudents : all;
   const q = (document.getElementById("studentSearchInput")?.value || "").trim().toLowerCase();
   const stFilter = document.getElementById("studentStatusFilter")?.value || "all";
+  const typeFilter = document.getElementById("studentTypeFilter")?.value || "all";
+  const scopeLessonId = state.studentsScope === "current" ? state.currentLessonId : null;
 
   const filtered = baseList.filter((s) => {
     if (stFilter === "active" && s.status === "paused") return false;
     if (stFilter === "paused" && s.status !== "paused") return false;
+    const reg = isRegularStudent(s, scopeLessonId);
+    if (typeFilter === "regular" && !reg) return false;
+    if (typeFilter === "normal" && reg) return false;
     if (!q) return true;
-    return [s.name, s.phone, s.level, s.memo].some((v) => String(v || "").toLowerCase().includes(q));
+    const regTxt = getStudentRegularSchedules(s).map((r) => formatRegularRule(r)).join(" ");
+    return [s.name, s.phone, s.level, s.memo, regTxt].some((v) => String(v || "").toLowerCase().includes(q));
   });
 
   const grid = document.getElementById("studentsGrid");
   if (filtered.length === 0) {
     const emptyMsg =
       state.studentsScope === "current"
-        ? `<strong>[${esc(curLesson?.title || "현재 레슨")}]</strong>에 배정된 수강생이 없습니다.<br />상단 <strong>+ 새 수강생 등록</strong>을 누르거나, <strong>내 전체 수강생</strong> 탭에서 기존 회원을 이 레슨에 배정해 보세요.`
+        ? `<strong>[${esc(curLesson?.title || "현재 레슨")}]</strong>에 조건에 맞는 수강생이 없습니다.<br />상단 <strong>+ 새 수강생 등록</strong>을 누르거나, <strong>내 전체 수강생</strong> 탭에서 기존 회원을 이 레슨에 배정해 보세요.`
         : `조건에 해당하는 수강생이 없습니다.<br />상단 <strong>+ 새 수강생 등록</strong> 버튼으로 직접 추가하거나, 수강생에게 공유 링크를 전달해 주세요.`;
     grid.innerHTML = `<div class="card" style="grid-column: 1 / -1; text-align:center; padding:34px 16px; color:var(--text-muted);">${emptyMsg}</div>`;
     return;
@@ -62,8 +78,9 @@ export function renderStudentsView() {
       const effDay = getEffectiveCycleStartDay(s, curLesson);
       const hasCustomDay = Number(s.cycleStartDay || 0) >= 1;
       const cycle = getCurrentCycleRange(effDay);
+      const regRules = getStudentRegularSchedules(s, scopeLessonId);
+      const isReg = regRules.length > 0;
 
-      // Compute stats strictly inside THIS student's current active cycle!
       let doneCnt = 0;
       let absentCnt = 0;
       for (const l of allLogs) {
@@ -86,7 +103,21 @@ export function renderStudentsView() {
         .map((title) => `<span class="badge ${title === curLesson?.title ? "badge-emerald" : "badge-indigo"}">${esc(title)}</span>`)
         .join("");
 
+      const regPillsHtml = isReg
+        ? `<div class="student-reg-pills">${regRules
+            .map(
+              (r) =>
+                `<span class="badge badge-regular tabular">📌 ${esc(
+                  formatRegularRule(r, state.studentsScope === "all" && myLessons.length > 1 ? lessonNameMap : null)
+                )}</span>`
+            )
+            .join("")}</div>`
+        : "";
+
       const av = getAvatarMeta(s.name);
+      const typeBadge = isReg
+        ? `<span class="badge badge-regular">📌 정기레슨</span>`
+        : `<span class="badge badge-slate">일반레슨</span>`;
       const cycleBadge = hasCustomDay
         ? `<span class="badge badge-teal">개별 ${effDay}일 시작</span>`
         : `<span class="badge badge-slate">레슨 ${effDay}일 기준</span>`;
@@ -95,7 +126,7 @@ export function renderStudentsView() {
         : "";
 
       return `
-        <article class="student-card ${paused ? "is-paused" : ""}">
+        <article class="student-card ${paused ? "is-paused" : ""} ${isReg ? "is-regular-card" : ""}">
           <div>
             <div class="student-top">
               <div class="avatar-head">
@@ -106,12 +137,14 @@ export function renderStudentsView() {
                 </div>
               </div>
               <div class="inline-wrap" style="justify-content:flex-end;">
+                ${typeBadge}
                 ${renewBadge}
                 <span class="badge ${paused ? "badge-slate" : "badge-emerald"}">${paused ? "휴회" : "활동 중"}</span>
               </div>
             </div>
 
             <div class="student-meta" style="margin-top:9px;">
+              ${regPillsHtml}
               ${s.phone ? `<span class="tabular">📞 ${esc(s.phone)}</span>` : ""}
               <div class="student-lessons">
                 ${cycleBadge}
@@ -127,7 +160,7 @@ export function renderStudentsView() {
           </div>
 
           <div class="student-actions">
-            <button class="btn btn-xs btn-indigo" data-st-edit="${esc(s.id)}" type="button">정보·기준일 수정</button>
+            <button class="btn btn-xs btn-indigo" data-st-edit="${esc(s.id)}" type="button">정보·정기 수정</button>
             <button class="btn btn-xs ${inCurLesson ? "btn-amber" : "btn-emerald-solid"}" data-st-toggle="${esc(s.id)}" type="button">${inCurLesson ? "이 레슨 제외" : "+ 이 레슨 배정"}</button>
             <button class="btn btn-xs" data-st-pin="${esc(s.id)}" type="button">PIN 변경</button>
             <button class="btn btn-xs btn-rose" data-st-del="${esc(s.id)}" type="button" style="margin-left:auto;">삭제</button>
@@ -150,6 +183,7 @@ export function bindStudentsEvents() {
   };
   document.getElementById("studentSearchInput").oninput = renderStudentsView;
   document.getElementById("studentStatusFilter").onchange = renderStudentsView;
+  document.getElementById("studentTypeFilter").onchange = renderStudentsView;
 
   document.getElementById("studentsGrid").onclick = async (e) => {
     const editBtn = e.target.closest("[data-st-edit]");

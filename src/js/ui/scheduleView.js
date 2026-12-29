@@ -148,6 +148,8 @@ export function renderHeaderAndLessonBar() {
   document.getElementById("studentsSection").classList.toggle("hidden", !coach || state.activeTab !== "students");
   document.getElementById("calendarSection").classList.toggle("hidden", state.activeTab !== "calendar");
 
+  document.getElementById("fillRegularDayBtn").classList.toggle("hidden", !coach);
+  document.getElementById("fillRegularWeekBtn").classList.toggle("hidden", !coach);
   document.getElementById("copyLastWeekBtn").classList.toggle("hidden", !coach);
   document.getElementById("dayCancelBtn").classList.toggle("hidden", !coach);
   document.getElementById("instQuickHours").classList.toggle("hidden", !coach);
@@ -216,8 +218,8 @@ export function renderLiveActions() {
   const t = getCurrentTimer();
   if (t.status === "idle") {
     box.innerHTML = `
-      <button class="lbtn lbtn-teal" data-lact="walkin1" type="button">▶ 현장 15분</button>
-      <button class="lbtn lbtn-teal" data-lact="walkin2" type="button">▶ 현장 30분</button>
+      <button class="lbtn lbtn-teal" data-lact="walkin1" type="button">▶ 레슨 시작 (15분)</button>
+      <button class="lbtn lbtn-teal" data-lact="walkin2" type="button">▶ 레슨 시작 (30분)</button>
       <button class="lbtn lbtn-sky" data-lact="brk5" type="button">☕ +5분 휴식</button>
       <button class="lbtn lbtn-sky" data-lact="brk10" type="button">☕ +10분 휴식</button>
       <button class="lbtn" data-lact="notice" type="button">📢 지연 공지</button>
@@ -585,6 +587,7 @@ export function renderScheduleGrid() {
 
         const badges = [];
         if (mine) badges.push(`<span class="badge badge-teal">내 예약</span>`);
+        if (b.isRegular) badges.push(`<span class="badge badge-regular">정기</span>`);
         if (entry.total === 2) badges.push(`<span class="badge badge-indigo">30분(${entry.part}/2)</span>`);
         else badges.push(`<span class="badge badge-slate">15분</span>`);
         if (b.status === "active") badges.push(`<span class="badge badge-indigo">진행 중</span>`);

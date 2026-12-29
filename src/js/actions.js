@@ -23,6 +23,10 @@ import {
   getDayKo,
   getEffectiveCycleStartDay,
   getLogType,
+  getStudentRegularSchedules,
+  getWeekDatesFrom,
+  normalizeRegularSchedules,
+  parseDate,
   hideVisualFlashAlert,
   isBlockCancelLog,
   localDateStr,
@@ -436,6 +440,7 @@ export async function registerStudent({ lessonId, name, phone, level, pin }) {
     lessonIds: [lesson.id],
     monthlyQuota: 0,
     cycleStartDay: 0,
+    regularSchedules: [],
     memo: "",
     status: "active",
     createdAt: Date.now(),
@@ -567,10 +572,31 @@ export async function updateCoachProfile({ name, clubName, newPassword }) {
 }
 
 /* ===================== Student Management (Coach CRUD) ===================== */
-export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, monthlyQuota, cycleStartDay = 0, memo, status, pin }) {
-  if (!isCoach()) return;
+export async function upsertStudentByCoach({
+  id,
+  name,
+  phone,
+  level,
+  lessonIds,
+  monthlyQuota,
+  cycleStartDay = 0,
+  regularSchedules = [],
+  memo,
+  status,
+  pin,
+}) {
+  if (!isCoach()) return null;
   const cleanName = name.trim();
   if (!cleanName) throw new Error("수강생 이름을 입력해 주세요.");
+
+  const cleanRules = normalizeRegularSchedules(regularSchedules);
+  const ruleLessonIds = cleanRules.map((r) => r.lessonId).filter(Boolean);
+  const mergedLessonIds = Array.from(
+    new Set([
+      ...(Array.isArray(lessonIds) ? lessonIds : []),
+      ...ruleLessonIds,
+    ].filter(Boolean))
+  );
 
   if (!id) {
     const dup = state.students.find((s) => s.name === cleanName);
@@ -584,15 +610,22 @@ export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, 
       pinHash: await sha256(pin),
       phone: (phone || "").trim(),
       level: (level || "").trim(),
-      lessonIds: Array.isArray(lessonIds) && lessonIds.length ? lessonIds : [state.currentLessonId].filter(Boolean),
+      lessonIds: mergedLessonIds.length ? mergedLessonIds : [state.currentLessonId].filter(Boolean),
       monthlyQuota: Math.max(0, Number(monthlyQuota) || 0),
       cycleStartDay: Math.max(0, Math.min(31, Number(cycleStartDay) || 0)),
+      regularSchedules: cleanRules,
       memo: (memo || "").trim(),
       status: status === "paused" ? "paused" : "active",
       createdAt: Date.now(),
     };
     await saveStudent(state.currentCoachId, newObj);
-    toast(`${cleanName}님이 등록되었습니다`, "success");
+    toast(
+      cleanRules.length > 0
+        ? `${cleanName}님이 정기레슨 수강생으로 등록되었습니다`
+        : `${cleanName}님이 등록되었습니다`,
+      "success"
+    );
+    return newObj;
   } else {
     const existing = state.students.find((s) => s.id === id);
     if (!existing) throw new Error("수강생 정보를 찾을 수 없습니다.");
@@ -604,9 +637,10 @@ export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, 
       name: cleanName,
       phone: (phone || "").trim(),
       level: (level || "").trim(),
-      lessonIds: Array.isArray(lessonIds) ? lessonIds : existing.lessonIds || [],
+      lessonIds: mergedLessonIds,
       monthlyQuota: Math.max(0, Number(monthlyQuota) || 0),
       cycleStartDay: Math.max(0, Math.min(31, Number(cycleStartDay) || 0)),
+      regularSchedules: cleanRules,
       memo: (memo || "").trim(),
       status: status === "paused" ? "paused" : "active",
     };
@@ -615,6 +649,7 @@ export async function upsertStudentByCoach({ id, name, phone, level, lessonIds, 
     }
     await saveStudent(state.currentCoachId, updated);
     toast(`${cleanName}님 정보가 수정되었습니다`, "success");
+    return updated;
   }
 }
 
@@ -894,7 +929,7 @@ export async function resetTimerToIdle() {
 }
 
 /* ===================== Booking / Absence / Cancel Actions ===================== */
-export async function createBooking({ slotTime, times, studentId, studentName, memo, isLate }) {
+export async function createBooking({ slotTime, times, studentId, studentName, memo, isLate, isRegular = false }) {
   await mutateDayBookings(state.currentLessonId, state.selectedDate, (map) => {
     const err = checkOverlap(map, slotTime, times);
     if (err) throw new Error(err);
@@ -908,6 +943,7 @@ export async function createBooking({ slotTime, times, studentId, studentName, m
       memo: memo || "",
       status: "booked",
       isLate: Boolean(isLate),
+      isRegular: Boolean(isRegular),
       actualStartStr: "",
       actualEndStr: "",
       createdAt: Date.now(),
@@ -1241,6 +1277,134 @@ export async function copyLastWeekSchedule() {
     return map;
   });
   toast(`지난주 예약 ${added}건을 불러왔습니다.`, "success");
+}
+
+/* ===================== Regular Schedule Auto-Fill (Single Day & Weekly Bulk) ===================== */
+export function getRegularCandidatesForDate(dateStr, lessonId = state.currentLessonId) {
+  const dow = parseDate(dateStr).getDay();
+  const candidates = [];
+  for (const s of state.students || []) {
+    if (!s || s.status === "paused") continue;
+    const rules = getStudentRegularSchedules(s, lessonId);
+    for (const r of rules) {
+      if (r.days.includes(dow)) {
+        candidates.push({
+          studentId: s.id,
+          studentName: s.name,
+          level: s.level || "",
+          startTime: r.startTime,
+          times: r.times,
+          ruleId: r.id,
+        });
+      }
+    }
+  }
+  return candidates.sort((a, b) => toMin(a.startTime) - toMin(b.startTime));
+}
+
+export async function fillRegularSchedulesForDate(dateStr = state.selectedDate, { silent = false } = {}) {
+  if (!isCoach() || !state.currentLessonId) return { added: 0, skipped: 0, cancelled: false, total: 0 };
+  const lesson = getCurrentLesson();
+  const candidates = getRegularCandidatesForDate(dateStr, state.currentLessonId);
+
+  if (candidates.length === 0) {
+    if (!silent) {
+      toast(
+        `${dateStr} (${getDayKo(dateStr)}요일)에 등록된 정기레슨이 없습니다. [👥 수강생 관리]에서 고정 요일·시간을 등록해 주세요.`,
+        "info"
+      );
+    }
+    return { added: 0, skipped: 0, cancelled: false, total: 0 };
+  }
+
+  let added = 0;
+  let skipped = 0;
+  let cancelled = false;
+
+  await mutateDayDoc(state.currentLessonId, dateStr, (docObj) => {
+    if (docObj.dayStatus?.type === "cancelled") {
+      cancelled = true;
+      skipped = candidates.length;
+      return docObj;
+    }
+    const map = docObj.bookings || {};
+    for (const c of candidates) {
+      const err = checkOverlap(map, c.startTime, c.times, [], lesson);
+      if (err) {
+        skipped++;
+        continue;
+      }
+      map[c.startTime] = {
+        id: genId("regbk"),
+        ownerUid: getAuthUid(),
+        startTime: c.startTime,
+        times: c.times,
+        studentId: c.studentId,
+        studentName: c.studentName,
+        memo: "",
+        status: "booked",
+        isLate: false,
+        isRegular: true,
+        actualStartStr: "",
+        actualEndStr: "",
+        createdAt: Date.now(),
+      };
+      added++;
+    }
+    docObj.bookings = map;
+    return docObj;
+  });
+
+  if (!silent) {
+    if (cancelled) {
+      toast(`${dateStr}은 강사 결강일이라 정기레슨을 채우지 않았습니다.`, "violet");
+    } else if (added > 0) {
+      toast(
+        skipped > 0
+          ? `📌 정기레슨 ${added}건을 채웠습니다 (기존 예약/범위 외 ${skipped}건 건너뜀)`
+          : `📌 정기레슨 ${added}건을 시간표에 채웠습니다!`,
+        "success"
+      );
+    } else {
+      toast(`이미 모든 정기레슨(${skipped}건)이 채워져 있거나 운영 시간 범위 밖입니다.`, "info");
+    }
+  }
+
+  return { added, skipped, cancelled, total: candidates.length };
+}
+
+export async function fillRegularSchedulesForWeek(weekOffset = 0, refDateStr = state.selectedDate) {
+  if (!isCoach() || !state.currentLessonId) return;
+  const dates = getWeekDatesFrom(refDateStr, weekOffset);
+  let totalAdded = 0;
+  let totalSkipped = 0;
+  let cancelledDays = 0;
+  let matchedDays = 0;
+
+  for (const d of dates) {
+    const res = await fillRegularSchedulesForDate(d, { silent: true });
+    if (res.total > 0) matchedDays++;
+    totalAdded += res.added;
+    totalSkipped += res.skipped;
+    if (res.cancelled) cancelledDays++;
+  }
+
+  const label = weekOffset === 0 ? "이번 주" : weekOffset === 1 ? "다음 주" : "선택 주간";
+  if (matchedDays === 0) {
+    toast("이 레슨에 등록된 정기레슨 수강생이 없습니다. [👥 수강생 관리]에서 먼저 등록해 주세요.", "info");
+    return;
+  }
+  if (totalAdded > 0) {
+    const extra = [];
+    if (totalSkipped > 0) extra.push(`건너뜀 ${totalSkipped}건`);
+    if (cancelledDays > 0) extra.push(`결강일 ${cancelledDays}일`);
+    toast(
+      `📅 ${label}(${dates[0].slice(5)}~${dates[6].slice(5)}) 정기레슨 ${totalAdded}건 일괄 생성!${extra.length ? ` (${extra.join(", ")})` : ""}`,
+      "success"
+    );
+  } else {
+    toast(`${label}에 새로 채울 빈 정기레슨 칸이 없습니다. (기존 예약/결강 ${totalSkipped}건)`, "info");
+  }
 }
 
 /* ===================== Exports & KakaoTalk Notices ===================== */
