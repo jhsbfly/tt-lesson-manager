@@ -33,7 +33,8 @@ export const state = {
   urlLessonId: params.get("lesson") || "",
   urlCoachId: params.get("coach") || "",
 
-  // Auth UI state
+  // Auth UI state (4-step onboarding: gate -> action -> form -> coachReady)
+  authStep: params.get("role") === "admin" ? "form" : "gate", // gate | action | form
   authRole:
     params.get("role") === "instructor"
       ? "instructor"
@@ -41,6 +42,7 @@ export const state = {
       ? "superadmin"
       : "student",
   authMode: "login", // login | signup
+  coachHubPending: false, // true right after instructor login/register -> shows "강사 화면 바로가기"
   authSelectedCoachId: params.get("coach") || "",
   authSelectedLessonId: params.get("lesson") || "",
 

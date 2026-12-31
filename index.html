@@ -39,141 +39,223 @@
               <span class="pill pill-local" id="authSyncBadge"><span class="dot"></span>연결 확인 중</span>
             </div>
           </div>
-          <h1 class="auth-title" id="authHeroTitle">수강생 로그인</h1>
-          <p class="auth-sub" id="authHeroSub">실시간 레슨 확인 · 15분 예약 · 결석 신청 · 내 월간 달력</p>
+          <h1 class="auth-title" id="authHeroTitle">강사인가요? 수강생인가요?</h1>
+          <p class="auth-sub" id="authHeroSub">역할을 선택하면 맞춤 로그인·등록 화면으로 안내합니다.</p>
         </div>
       </div>
 
       <div class="auth-body">
-        <div class="field">
-          <label>사용자 구분</label>
-          <div class="role-pick">
-            <button class="role-card active" id="pickStudentBtn" type="button">
-              <span class="role-emoji">🙋</span>
-              <strong>수강생</strong>
-              <span>이름 · PIN 간편 입장</span>
+        <!-- STEP 1: Role Gate ("강사인가요? 수강생인가요?") -->
+        <div class="stack-14" id="authGateView">
+          <div class="gate-shared-banner hidden" id="gateSharedLessonBanner"></div>
+
+          <div class="gate-role-grid">
+            <button class="gate-role-card gate-coach" id="gateCoachBtn" type="button">
+              <span class="gate-role-icon">🎓</span>
+              <div class="gate-role-text">
+                <strong>강사입니다</strong>
+                <span>강사 로그인 · 새 강사 등록<br />레슨 시간표 · 타이머 · 수강생 관리</span>
+              </div>
+              <span class="gate-role-arrow">→</span>
             </button>
-            <button class="role-card" id="pickInstructorBtn" type="button">
-              <span class="role-emoji">🎓</span>
-              <strong>강사</strong>
-              <span>이메일 보안 로그인</span>
+
+            <button class="gate-role-card gate-student" id="gateStudentBtn" type="button">
+              <span class="gate-role-icon">🙋</span>
+              <div class="gate-role-text">
+                <strong>수강생입니다</strong>
+                <span>수강생 로그인 · 간편 등록<br />실시간 진행 확인 · 15분 예약 · 내 달력</span>
+              </div>
+              <span class="gate-role-arrow">→</span>
+            </button>
+          </div>
+
+          <div class="field-hint" id="authFooterHint" style="text-align:center;"></div>
+
+          <div class="auth-admin-footer">
+            <button class="admin-entry-btn" id="pickAdminBtn" type="button">
+              <span>🛡️ 최고 관리자 로그인 / 설정</span>
+              <span class="admin-entry-arrow">→</span>
             </button>
           </div>
         </div>
 
-        <div class="seg-tabs" id="authModeTabs">
-          <button class="seg-tab active" id="authTabLogin" type="button">로그인</button>
-          <button class="seg-tab" id="authTabSignup" type="button">간편 회원가입</button>
+        <!-- STEP 2: Role Action Choice (로그인 vs 등록) -->
+        <div class="stack-14 hidden" id="authActionView">
+          <div class="auth-nav-row">
+            <button class="btn btn-xs auth-back-btn" id="authBackToGateBtn" type="button">← 역할 다시 선택</button>
+            <span class="badge" id="authActionRoleBadge">강사</span>
+          </div>
+
+          <div class="gate-role-grid">
+            <button class="gate-action-card" id="chooseLoginBtn" type="button">
+              <span class="gate-action-icon">🔑</span>
+              <div class="gate-role-text">
+                <strong id="chooseLoginTitle">강사 로그인</strong>
+                <span id="chooseLoginSub">이미 등록된 계정으로 바로 로그인</span>
+              </div>
+              <span class="gate-role-arrow">→</span>
+            </button>
+
+            <button class="gate-action-card" id="chooseSignupBtn" type="button">
+              <span class="gate-action-icon" id="chooseSignupIcon">✨</span>
+              <div class="gate-role-text">
+                <strong id="chooseSignupTitle">강사 등록</strong>
+                <span id="chooseSignupSub">처음 오셨나요? 새 계정을 만들어 시작하세요</span>
+              </div>
+              <span class="gate-role-arrow">→</span>
+            </button>
+          </div>
         </div>
 
-        <!-- Student Coach -> Lesson 2-step selector -->
-        <div class="step-card stack-10" id="authStudentPickerWrap">
-          <div class="field">
-            <label for="authStudentCoachSelect"><span class="step-num">1</span> 담당 강사 선택 *</label>
-            <select class="select" id="authStudentCoachSelect">
-              <option value="">등록된 강사를 불러오는 중...</option>
+        <!-- STEP 3: Login / Register Form -->
+        <div class="stack-12 hidden" id="authFormView">
+          <div class="auth-nav-row">
+            <button class="btn btn-xs auth-back-btn" id="authBackFromFormBtn" type="button">← 이전</button>
+            <button class="btn btn-xs auth-switch-mode-btn hidden" id="authQuickSwitchModeBtn" type="button">등록으로 전환</button>
+          </div>
+
+          <!-- Student Coach -> Lesson 2-step selector -->
+          <div class="step-card stack-10 hidden" id="authStudentPickerWrap">
+            <div class="field">
+              <label for="authStudentCoachSelect"><span class="step-num">1</span> 담당 강사 선택 *</label>
+              <select class="select" id="authStudentCoachSelect">
+                <option value="">등록된 강사를 불러오는 중...</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="authLessonSelect"><span class="step-num">2</span> 참여 레슨 선택 *</label>
+              <select class="select" id="authLessonSelect">
+                <option value="">먼저 강사를 선택하세요</option>
+              </select>
+              <span class="field-hint" id="authLessonHint"></span>
+            </div>
+          </div>
+
+          <!-- Instructor Login Coach Quick Picker -->
+          <div class="field hidden" id="authCoachSelectWrap">
+            <label for="authCoachSelect">등록 강사 빠른 선택 (이메일 자동 입력)</label>
+            <select class="select" id="authCoachSelect">
+              <option value="">직접 이메일 입력</option>
             </select>
           </div>
+
+          <!-- Super Admin Notice -->
+          <div class="detail-box admin-hint hidden" id="authAdminHintBox"></div>
+
+          <form id="authForm" class="stack-12">
+            <div class="field" id="authNameWrap">
+              <label for="authNameInput" id="authNameLabel">이름 *</label>
+              <input class="input" id="authNameInput" type="text" placeholder="실명 또는 닉네임 입력" maxlength="20" autocomplete="name" required />
+            </div>
+
+            <div class="field hidden" id="authEmailWrap">
+              <label for="authEmailInput" id="authEmailLabel">이메일 주소 (보안 인증용) *</label>
+              <input class="input" id="authEmailInput" type="email" placeholder="예: coach@example.com" maxlength="64" autocomplete="email" />
+            </div>
+
+            <div class="hidden stack-12" id="authCoachSignupFields">
+              <div class="field">
+                <label for="authClubInput">소속 탁구장 / 클럽명 (선택)</label>
+                <input class="input" id="authClubInput" type="text" placeholder="예: 행복탁구교실, OO동호회" maxlength="28" />
+              </div>
+              <div class="field">
+                <label for="authFirstLessonInput">첫 번째 레슨 이름 *</label>
+                <input class="input" id="authFirstLessonInput" type="text" placeholder="예: 저녁 개인레슨반" value="저녁 레슨반" maxlength="28" />
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="authFirstStartHour">기본 시작 시간</label>
+                  <select class="select" id="authFirstStartHour"></select>
+                </div>
+                <div class="field">
+                  <label for="authFirstEndHour">기본 종료 시간</label>
+                  <select class="select" id="authFirstEndHour"></select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="authFirstCycleDay">월 레슨 기준 시작일 (1일 또는 10일·15일 등)</label>
+                <select class="select" id="authFirstCycleDay"></select>
+              </div>
+            </div>
+
+            <div class="hidden field-row" id="authStudentSignupFields">
+              <div class="field">
+                <label for="authStudPhoneInput">연락처 (선택)</label>
+                <input class="input" id="authStudPhoneInput" type="tel" placeholder="예: 010-1234-5678" maxlength="16" />
+              </div>
+              <div class="field">
+                <label for="authStudLevelInput">부수 / 급수 (선택)</label>
+                <input class="input" id="authStudLevelInput" type="text" placeholder="예: 6부, 초심" maxlength="12" />
+              </div>
+            </div>
+
+            <div class="field" id="authPinWrap">
+              <label for="authPinInput">PIN 번호 (숫자 4~6자리) *</label>
+              <input class="input tabular" id="authPinInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" placeholder="예: 1234" required />
+            </div>
+
+            <div class="field hidden" id="authPinConfirmWrap">
+              <label for="authPinConfirmInput">PIN 번호 확인 *</label>
+              <input class="input tabular" id="authPinConfirmInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" placeholder="PIN 한 번 더 입력" />
+            </div>
+
+            <div class="field hidden" id="authPasswordWrap">
+              <label for="authPasswordInput">비밀번호 (6자 이상) *</label>
+              <input class="input" id="authPasswordInput" type="password" minlength="6" maxlength="64" placeholder="6자 이상 입력" autocomplete="current-password" />
+            </div>
+
+            <div class="field hidden" id="authPasswordConfirmWrap">
+              <label for="authPasswordConfirmInput">비밀번호 확인 *</label>
+              <input class="input" id="authPasswordConfirmInput" type="password" minlength="6" maxlength="64" placeholder="비밀번호 한 번 더 입력" autocomplete="new-password" />
+            </div>
+
+            <button class="btn btn-primary btn-block" id="authSubmitBtn" type="submit">로그인</button>
+
+            <button class="btn btn-xs hidden" id="authResetPasswordBtn" type="button" style="align-self:flex-end;">🔑 비밀번호 재설정 메일 보내기</button>
+          </form>
+        </div>
+
+        <!-- STEP 4: Post-Login Instructor Ready Hub ("강사 화면 바로가기") -->
+        <div class="stack-14 hidden" id="authCoachReadyView">
+          <div class="coach-ready-summary">
+            <div class="coach-ready-head">
+              <span class="badge badge-emerald">✓ 로그인 완료</span>
+              <strong id="hubCoachNameLabel">강사님</strong>
+            </div>
+            <div class="coach-ready-stats">
+              <div class="coach-ready-stat">
+                <strong id="hubLessonCount">0개</strong>
+                <span>운영 레슨</span>
+              </div>
+              <div class="coach-ready-stat">
+                <strong id="hubStudentCount">0명</strong>
+                <span>등록 수강생</span>
+              </div>
+              <div class="coach-ready-stat">
+                <strong id="hubTodayBookedCount">0건</strong>
+                <span>오늘 대기</span>
+              </div>
+            </div>
+          </div>
+
           <div class="field">
-            <label for="authLessonSelect"><span class="step-num">2</span> 참여 레슨 선택 *</label>
-            <select class="select" id="authLessonSelect">
-              <option value="">먼저 강사를 선택하세요</option>
-            </select>
-            <span class="field-hint" id="authLessonHint"></span>
-          </div>
-        </div>
-
-        <!-- Instructor Login Coach Quick Picker -->
-        <div class="field hidden" id="authCoachSelectWrap">
-          <label for="authCoachSelect">등록 강사 빠른 선택 (이메일 자동 입력)</label>
-          <select class="select" id="authCoachSelect">
-            <option value="">직접 이메일 입력</option>
-          </select>
-        </div>
-
-        <!-- Super Admin Notice -->
-        <div class="detail-box admin-hint hidden" id="authAdminHintBox"></div>
-
-        <form id="authForm" class="stack-12">
-          <div class="field" id="authNameWrap">
-            <label for="authNameInput" id="authNameLabel">이름 *</label>
-            <input class="input" id="authNameInput" type="text" placeholder="실명 또는 닉네임 입력" maxlength="20" autocomplete="name" required />
+            <label for="hubLessonSelect">바로 입장할 레슨 선택</label>
+            <select class="select" id="hubLessonSelect"></select>
           </div>
 
-          <div class="field hidden" id="authEmailWrap">
-            <label for="authEmailInput" id="authEmailLabel">이메일 주소 (보안 인증용) *</label>
-            <input class="input" id="authEmailInput" type="email" placeholder="예: coach@example.com" maxlength="64" autocomplete="email" />
-          </div>
-
-          <div class="hidden stack-12" id="authCoachSignupFields">
-            <div class="field">
-              <label for="authClubInput">소속 탁구장 / 클럽명 (선택)</label>
-              <input class="input" id="authClubInput" type="text" placeholder="예: 행복탁구교실, OO동호회" maxlength="28" />
-            </div>
-            <div class="field">
-              <label for="authFirstLessonInput">첫 번째 레슨 이름 *</label>
-              <input class="input" id="authFirstLessonInput" type="text" placeholder="예: 저녁 개인레슨반" value="저녁 레슨반" maxlength="28" />
-            </div>
-            <div class="field-row">
-              <div class="field">
-                <label for="authFirstStartHour">기본 시작 시간</label>
-                <select class="select" id="authFirstStartHour"></select>
-              </div>
-              <div class="field">
-                <label for="authFirstEndHour">기본 종료 시간</label>
-                <select class="select" id="authFirstEndHour"></select>
-              </div>
-            </div>
-            <div class="field">
-              <label for="authFirstCycleDay">월 레슨 기준 시작일 (1일 또는 10일·15일 등)</label>
-              <select class="select" id="authFirstCycleDay"></select>
-            </div>
-          </div>
-
-          <div class="hidden field-row" id="authStudentSignupFields">
-            <div class="field">
-              <label for="authStudPhoneInput">연락처 (선택)</label>
-              <input class="input" id="authStudPhoneInput" type="tel" placeholder="예: 010-1234-5678" maxlength="16" />
-            </div>
-            <div class="field">
-              <label for="authStudLevelInput">부수 / 급수 (선택)</label>
-              <input class="input" id="authStudLevelInput" type="text" placeholder="예: 6부, 초심" maxlength="12" />
-            </div>
-          </div>
-
-          <div class="field" id="authPinWrap">
-            <label for="authPinInput">PIN 번호 (숫자 4~6자리) *</label>
-            <input class="input tabular" id="authPinInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" placeholder="예: 1234" required />
-          </div>
-
-          <div class="field hidden" id="authPinConfirmWrap">
-            <label for="authPinConfirmInput">PIN 번호 확인 *</label>
-            <input class="input tabular" id="authPinConfirmInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" placeholder="PIN 한 번 더 입력" />
-          </div>
-
-          <div class="field hidden" id="authPasswordWrap">
-            <label for="authPasswordInput">비밀번호 (6자 이상) *</label>
-            <input class="input" id="authPasswordInput" type="password" minlength="6" maxlength="64" placeholder="6자 이상 입력" autocomplete="current-password" />
-          </div>
-
-          <div class="field hidden" id="authPasswordConfirmWrap">
-            <label for="authPasswordConfirmInput">비밀번호 확인 *</label>
-            <input class="input" id="authPasswordConfirmInput" type="password" minlength="6" maxlength="64" placeholder="비밀번호 한 번 더 입력" autocomplete="new-password" />
-          </div>
-
-          <button class="btn btn-primary btn-block" id="authSubmitBtn" type="submit">로그인</button>
-
-          <button class="btn btn-xs hidden" id="authResetPasswordBtn" type="button" style="align-self:flex-end;">🔑 비밀번호 재설정 메일 보내기</button>
-        </form>
-
-        <div class="field-hint" id="authFooterHint" style="text-align:center;"></div>
-
-        <!-- Super Admin entry at the very bottom -->
-        <div class="auth-admin-footer">
-          <button class="admin-entry-btn" id="pickAdminBtn" type="button">
-            <span>🛡️ 최고 관리자 로그인 / 설정</span>
-            <span class="admin-entry-arrow">→</span>
+          <button class="btn btn-indigo btn-block hub-main-cta" id="goCoachScreenBtn" type="button">
+            <span>🎓 강사 화면 바로가기</span>
+            <span>→</span>
           </button>
+
+          <div class="seg-2">
+            <button class="btn btn-emerald-soft" id="hubGoStudentsBtn" type="button">👥 수강생 관리</button>
+            <button class="btn btn-sky" id="hubGoCalendarBtn" type="button">🗓️ 월간 달력</button>
+          </div>
+
+          <div class="auth-admin-footer" style="text-align:center;">
+            <button class="btn btn-xs btn-rose" id="hubLogoutBtn" type="button">로그아웃 (처음으로)</button>
+          </div>
         </div>
       </div>
     </div>

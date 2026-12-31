@@ -107,6 +107,20 @@ export function selectLesson(lessonId, { updateUrl = true } = {}) {
   triggerRender();
 }
 
+export function enterCoachWorkspace(targetTab = "schedule", lessonId = null) {
+  if (!isCoach()) return;
+  if (lessonId && lessonId !== state.currentLessonId) {
+    selectLesson(lessonId);
+  }
+  state.coachHubPending = false;
+  if (targetTab && targetTab !== "schedule") {
+    switchTab(targetTab);
+  } else {
+    state.activeTab = "schedule";
+    triggerRender();
+  }
+}
+
 export function switchTab(tab) {
   if (tab === "students" && !isCoach()) return;
   state.activeTab = tab;
@@ -142,6 +156,9 @@ export async function logoutUser() {
   state.students = [];
   state.monthLogs = [];
   state.activeTab = "schedule";
+  state.coachHubPending = false;
+  state.authStep = "gate";
+  state.authMode = "login";
   triggerRender();
 }
 
@@ -364,6 +381,7 @@ export async function registerCoach({ name, email, clubName, firstLessonTitle, s
   state.currentUser = { ...coachObj, role: "instructor", coachId: uid };
   state.currentCoachId = uid;
   state.currentLessonId = lessonId;
+  state.coachHubPending = true;
   saveSessionLocal({ role: "instructor", id: uid, coachId: uid, passwordHash: coachObj.passwordHash || "", lessonId });
   subscribeStudents(uid);
   subscribeDay(lessonId, state.selectedDate);
@@ -414,6 +432,7 @@ export async function loginCoach({ email, password }) {
   state.currentUser = { ...found, role: "instructor", coachId: found.id };
   state.currentCoachId = found.id;
   state.currentLessonId = lessonId;
+  state.coachHubPending = true;
   saveSessionLocal({ role: "instructor", id: found.id, coachId: found.id, passwordHash: found.passwordHash || "", lessonId });
   subscribeStudents(found.id);
   subscribeDay(lessonId, state.selectedDate);

@@ -86,11 +86,11 @@ function renderSyncStatus() {
 function renderAll() {
   renderSyncStatus();
   renderPwaInstallButtons();
-  const loggedIn = Boolean(state.currentUser);
-  document.getElementById("authShell").classList.toggle("hidden", loggedIn);
-  document.getElementById("appShell").classList.toggle("hidden", !loggedIn);
+  const showAuthFlow = !state.currentUser || (isCoach() && state.coachHubPending);
+  document.getElementById("authShell").classList.toggle("hidden", !showAuthFlow);
+  document.getElementById("appShell").classList.toggle("hidden", showAuthFlow);
 
-  if (!loggedIn) {
+  if (showAuthFlow) {
     renderAuthView();
     return;
   }
@@ -257,7 +257,7 @@ function bindGlobalEvents() {
 
 function startTickLoop() {
   setInterval(() => {
-    if (!state.currentUser || isSuperAdmin()) return;
+    if (!state.currentUser || isSuperAdmin() || (isCoach() && state.coachHubPending)) return;
     updateLiveClockAndTimer();
     const now = new Date();
     const mk = `${localDateStr(now)}_${now.getHours()}:${now.getMinutes()}`;

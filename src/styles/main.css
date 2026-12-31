@@ -1273,3 +1273,186 @@ td.num, th.num { text-align: right; }
 .sp-guest-link:hover {
   color: var(--text);
 }
+
+
+/* ================= Onboarding Gate, Action Choice & Coach Ready Hub (v4.8) ================= */
+.gate-shared-banner {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: #f0fdfa;
+  border: 1.5px solid #99f6e4;
+  color: var(--teal-text);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+.gate-role-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.gate-role-card,
+.gate-action-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 16px;
+  border-radius: 16px;
+  border: 2px solid var(--border);
+  background: var(--surface-soft);
+  text-align: left;
+  box-shadow: var(--shadow-xs);
+}
+.gate-role-card:hover,
+.gate-action-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+}
+.gate-coach {
+  border-color: #c7d2fe;
+  background: linear-gradient(135deg, #ffffff 0%, #eef2ff 100%);
+}
+.gate-coach:hover {
+  border-color: var(--indigo);
+}
+.gate-student {
+  border-color: #99f6e4;
+  background: linear-gradient(135deg, #ffffff 0%, #f0fdfa 100%);
+}
+.gate-student:hover {
+  border-color: var(--teal);
+}
+.gate-action-card.is-inst {
+  border-color: #c7d2fe;
+  background: linear-gradient(135deg, #ffffff 0%, #f5f7ff 100%);
+}
+.gate-action-card.is-inst:hover {
+  border-color: var(--indigo);
+}
+.gate-action-card.is-stud {
+  border-color: #99f6e4;
+  background: linear-gradient(135deg, #ffffff 0%, #f0fdfa 100%);
+}
+.gate-action-card.is-stud:hover {
+  border-color: var(--teal);
+}
+.gate-role-icon,
+.gate-action-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  background: #fff;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+}
+.gate-role-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.gate-role-text strong {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--text);
+  letter-spacing: -0.3px;
+}
+.gate-role-text span {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.gate-role-arrow {
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--text-light);
+  flex-shrink: 0;
+}
+.gate-coach .gate-role-arrow,
+.gate-action-card.is-inst .gate-role-arrow {
+  color: var(--indigo);
+}
+.gate-student .gate-role-arrow,
+.gate-action-card.is-stud .gate-role-arrow {
+  color: var(--teal);
+}
+
+.auth-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+.auth-back-btn {
+  background: var(--surface-soft);
+  color: var(--text-muted);
+}
+.auth-switch-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--indigo-text);
+  text-decoration: underline;
+  padding: 0 4px;
+}
+.auth-switch-mode-btn:hover {
+  background: transparent;
+  opacity: 0.8;
+}
+
+.coach-ready-summary {
+  background: linear-gradient(180deg, #eef2ff 0%, #f8fafc 100%);
+  border: 1.5px solid #c7d2fe;
+  border-radius: 16px;
+  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.coach-ready-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.coach-ready-head strong {
+  font-size: 16px;
+  color: var(--text);
+}
+.coach-ready-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.coach-ready-stat {
+  background: #fff;
+  border: 1px solid #dbe4f0;
+  border-radius: 12px;
+  padding: 9px 6px;
+  text-align: center;
+}
+.coach-ready-stat strong {
+  display: block;
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--indigo-text);
+}
+.coach-ready-stat span {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-light);
+}
+.hub-main-cta {
+  height: 52px;
+  font-size: 16px;
+  justify-content: space-between;
+  padding: 0 20px;
+}

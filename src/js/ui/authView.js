@@ -1,12 +1,15 @@
-import { getCoachLessons, state } from "../state.js";
+import { getCoachLessons, isCoach, state } from "../state.js";
 import { buildDayOfMonthOptionsHtml, buildHourOptionsHtml, esc, fmtCoachLabel, pad, toast, unlockAudio } from "../utils.js";
 import {
+  enterCoachWorkspace,
   loginCoach,
   loginStudent,
   loginSuperAdmin,
+  logoutUser,
   registerCoach,
   registerStudent,
   registerSuperAdmin,
+  selectLesson,
   sendCoachPasswordReset,
 } from "../actions.js";
 
@@ -20,43 +23,154 @@ export function renderAuthView() {
     hourSelectsInit = true;
   }
 
+  const gateView = document.getElementById("authGateView");
+  const actionView = document.getElementById("authActionView");
+  const formView = document.getElementById("authFormView");
+  const coachReadyView = document.getElementById("authCoachReadyView");
+  const hero = document.getElementById("authHero");
+  const logoMark = document.getElementById("authLogoMark");
+  const heroTitle = document.getElementById("authHeroTitle");
+  const heroSub = document.getElementById("authHeroSub");
+
+  // ========== STEP 4: Instructor Post-Login "강사 화면 바로가기" Hub ==========
+  if (state.currentUser && isCoach() && state.coachHubPending) {
+    gateView.classList.add("hidden");
+    actionView.classList.add("hidden");
+    formView.classList.add("hidden");
+    coachReadyView.classList.remove("hidden");
+
+    hero.classList.add("role-inst");
+    hero.classList.remove("role-admin");
+    logoMark.textContent = "🎓";
+    const coachLabel = fmtCoachLabel(state.currentUser.name);
+    heroTitle.textContent = `${coachLabel}님, 환영합니다!`;
+    heroSub.textContent = "운영할 레슨을 확인하고 강사 화면으로 바로 이동하세요.";
+
+    const myLessons = getCoachLessons(state.currentCoachId);
+    const bookedToday = Object.values(state.bookings || {}).filter((b) => b && b.status === "booked").length;
+
+    document.getElementById("hubCoachNameLabel").textContent = state.currentUser.clubName
+      ? `${coachLabel} · ${state.currentUser.clubName}`
+      : coachLabel;
+    document.getElementById("hubLessonCount").textContent = `${myLessons.length}개`;
+    document.getElementById("hubStudentCount").textContent = `${(state.students || []).length}명`;
+    document.getElementById("hubTodayBookedCount").textContent = `${bookedToday}건`;
+
+    const hubSel = document.getElementById("hubLessonSelect");
+    hubSel.innerHTML = myLessons
+      .map((l) => {
+        const timeTxt = `${pad(l.startHour)}:00~${pad(l.endHour)}:00`;
+        const wd = l.weekdaysLabel ? ` · ${l.weekdaysLabel}` : "";
+        return `<option value="${esc(l.id)}" ${l.id === state.currentLessonId ? "selected" : ""}>${esc(l.title)} (${timeTxt}${esc(wd)})</option>`;
+      })
+      .join("");
+    return;
+  }
+
+  coachReadyView.classList.add("hidden");
+
+  // ========== STEP 1: Gate ("강사인가요? 수강생인가요?") ==========
+  if (state.authStep === "gate") {
+    gateView.classList.remove("hidden");
+    actionView.classList.add("hidden");
+    formView.classList.add("hidden");
+
+    hero.classList.remove("role-inst", "role-admin");
+    logoMark.textContent = "🏓";
+    heroTitle.textContent = "강사인가요? 수강생인가요?";
+    heroSub.textContent = "역할을 선택하면 맞춤 로그인·등록 화면으로 안내합니다.";
+
+    // Show shared lesson badge if user arrived via a shared lesson link
+    const sharedBanner = document.getElementById("gateSharedLessonBanner");
+    const sharedLesson = state.urlLessonId
+      ? state.lessons.find((l) => l.id === state.urlLessonId)
+      : null;
+    if (sharedLesson) {
+      sharedBanner.innerHTML = `🔗 연결된 레슨: <strong>${esc(sharedLesson.title)}</strong> (${esc(fmtCoachLabel(sharedLesson.coachName))})`;
+      sharedBanner.classList.remove("hidden");
+    } else {
+      sharedBanner.classList.add("hidden");
+    }
+
+    document.getElementById("authFooterHint").textContent =
+      `전체 등록 현황: 강사 ${state.coaches.length}명 · 운영 레슨 ${state.lessons.length}개`;
+    return;
+  }
+
   const role = state.authRole; // student | instructor | superadmin
   const isAdminPick = role === "superadmin";
   const isInstPick = role === "instructor";
   const isStudPick = role === "student";
+
+  // ========== STEP 2: Role Action Choice (로그인 vs 등록) ==========
+  if (state.authStep === "action" && !isAdminPick) {
+    gateView.classList.add("hidden");
+    actionView.classList.remove("hidden");
+    formView.classList.add("hidden");
+
+    hero.classList.toggle("role-inst", isInstPick);
+    hero.classList.remove("role-admin");
+    logoMark.textContent = isInstPick ? "🎓" : "🙋";
+    heroTitle.textContent = isInstPick ? "강사 메뉴 선택" : "수강생 메뉴 선택";
+    heroSub.textContent = isInstPick
+      ? "강사 로그인 또는 새 강사 등록을 선택하세요."
+      : "수강생 로그인 또는 간편 수강생 등록을 선택하세요.";
+
+    const roleBadge = document.getElementById("authActionRoleBadge");
+    roleBadge.textContent = isInstPick ? "🎓 강사" : "🙋 수강생";
+    roleBadge.className = `badge ${isInstPick ? "badge-indigo" : "badge-teal"}`;
+
+    document.getElementById("chooseLoginBtn").className = `gate-action-card ${isInstPick ? "is-inst" : "is-stud"}`;
+    document.getElementById("chooseSignupBtn").className = `gate-action-card ${isInstPick ? "is-inst" : "is-stud"}`;
+
+    document.getElementById("chooseLoginTitle").textContent = isInstPick ? "강사 로그인" : "수강생 로그인";
+    document.getElementById("chooseLoginSub").textContent = isInstPick
+      ? "이미 등록된 이메일과 비밀번호로 로그인"
+      : "등록된 이름과 PIN(4~6자리)으로 로그인";
+    document.getElementById("chooseSignupIcon").textContent = isInstPick ? "✨" : "📝";
+    document.getElementById("chooseSignupTitle").textContent = isInstPick ? "강사 등록" : "수강생 등록";
+    document.getElementById("chooseSignupSub").textContent = isInstPick
+      ? "새 강사 계정 생성 및 나만의 레슨실 개설"
+      : "처음 방문하셨나요? 이름·PIN으로 간편 등록";
+    return;
+  }
+
+  // ========== STEP 3: Login / Register Form ==========
+  gateView.classList.add("hidden");
+  actionView.classList.add("hidden");
+  formView.classList.remove("hidden");
+
   const isSignup = isAdminPick ? !state.superAdmin : state.authMode === "signup";
   const useEmailAuth = isAdminPick || isInstPick;
 
-  document.getElementById("pickStudentBtn").className = `role-card ${isStudPick ? "active" : ""}`;
-  document.getElementById("pickInstructorBtn").className = `role-card ${isInstPick ? "active inst" : ""}`;
-  document.getElementById("pickAdminBtn").className = `admin-entry-btn ${isAdminPick ? "active" : ""}`;
-  document.getElementById("authModeTabs").classList.toggle("hidden", isAdminPick);
-  document.getElementById("authTabLogin").classList.toggle("active", !isSignup);
-  document.getElementById("authTabSignup").classList.toggle("active", isSignup);
-
-  const hero = document.getElementById("authHero");
   hero.classList.toggle("role-inst", isInstPick);
   hero.classList.toggle("role-admin", isAdminPick);
-  document.getElementById("authLogoMark").textContent = isAdminPick ? "🛡️" : isInstPick ? "🎓" : "🏓";
+  logoMark.textContent = isAdminPick ? "🛡️" : isInstPick ? "🎓" : "🏓";
 
   if (isAdminPick) {
-    document.getElementById("authHeroTitle").textContent = state.superAdmin
-      ? "최고 관리자 보안 로그인"
-      : "최고 관리자 최초 설정";
-    document.getElementById("authHeroSub").textContent =
-      "Firebase 이메일 인증으로 전체 강사·레슨·보안 권한을 통합 관리합니다";
+    heroTitle.textContent = state.superAdmin ? "최고 관리자 로그인" : "최고 관리자 최초 설정";
+    heroSub.textContent = "Firebase 이메일 인증으로 전체 강사·레슨 권한을 통합 관리합니다.";
   } else if (isInstPick) {
-    document.getElementById("authHeroTitle").textContent = isSignup
-      ? "새 강사 등록 (이메일 인증)"
-      : "강사 보안 로그인";
-    document.getElementById("authHeroSub").textContent =
-      "내 레슨 목록 · 실시간 타이머 · 레슨별 수강생 관리 · DB 보안 보호";
+    heroTitle.textContent = isSignup ? "강사 등록" : "강사 로그인";
+    heroSub.textContent = isSignup
+      ? "이메일·비밀번호와 첫 레슨 정보를 입력해 레슨실을 개설하세요."
+      : "로그인 후 강사 화면 바로가기가 표시됩니다.";
   } else {
-    document.getElementById("authHeroTitle").textContent = isSignup
-      ? "수강생 간편 회원가입"
-      : "수강생 로그인";
-    document.getElementById("authHeroSub").textContent =
-      "이름과 PIN 4~6자리로 바로 예약 · 결석 신청 · 내 월간 달력 확인";
+    heroTitle.textContent = isSignup ? "수강생 등록" : "수강생 로그인";
+    heroSub.textContent = isSignup
+      ? "담당 강사·레슨을 고르고 이름과 PIN 4~6자리로 간편 등록하세요."
+      : "로그인하면 바로 수강생 예약·달력 화면으로 이동합니다.";
+  }
+
+  const backBtn = document.getElementById("authBackFromFormBtn");
+  backBtn.textContent = isAdminPick ? "← 처음으로" : "← 이전";
+
+  const quickSwitch = document.getElementById("authQuickSwitchModeBtn");
+  quickSwitch.classList.toggle("hidden", isAdminPick);
+  if (!isAdminPick) {
+    quickSwitch.textContent = isSignup
+      ? isInstPick ? "이미 등록하셨나요? 강사 로그인" : "이미 등록하셨나요? 수강생 로그인"
+      : isInstPick ? "처음이신가요? 강사 등록" : "처음이신가요? 수강생 등록";
   }
 
   // Toggle form sections
@@ -68,7 +182,6 @@ export function renderAuthView() {
   document.getElementById("authCoachSignupFields").classList.toggle("hidden", !(isInstPick && isSignup));
   document.getElementById("authStudentSignupFields").classList.toggle("hidden", !(isStudPick && isSignup));
 
-  // Name field: always shown for student, and during signup for coach/admin
   const showName = isStudPick || isSignup;
   document.getElementById("authNameWrap").classList.toggle("hidden", !showName);
   document.getElementById("authNameInput").required = showName;
@@ -78,7 +191,6 @@ export function renderAuthView() {
     ? "강사 이름 *"
     : "수강생 이름 *";
 
-  // Email & Password (Coach / Super Admin) vs PIN (Student)
   document.getElementById("authEmailWrap").classList.toggle("hidden", !useEmailAuth);
   document.getElementById("authEmailInput").required = useEmailAuth;
   document.getElementById("authPasswordWrap").classList.toggle("hidden", !useEmailAuth);
@@ -110,7 +222,7 @@ export function renderAuthView() {
       cSel.innerHTML = `<option value="">등록된 강사가 없습니다</option>`;
       lSel.innerHTML = `<option value="">먼저 강사가 레슨실을 개설해야 합니다</option>`;
       document.getElementById("authLessonHint").textContent =
-        "처음 사용하시나요? 위에서 [🎓 강사] → [간편 회원가입]으로 첫 레슨실을 개설해 주세요.";
+        "등록된 강사가 없습니다. 첫 화면에서 [강사입니다 → 강사 등록]으로 먼저 개설해 주세요.";
     } else {
       if (!state.authSelectedCoachId || !state.coaches.some((c) => c.id === state.authSelectedCoachId)) {
         state.authSelectedCoachId = state.coaches[0].id;
@@ -144,7 +256,7 @@ export function renderAuthView() {
     }
   }
 
-  // Populate Instructor login quick picker (autofills email)
+  // Populate Instructor login quick picker
   const coachSel = document.getElementById("authCoachSelect");
   const prevCoachVal = coachSel.value;
   coachSel.innerHTML =
@@ -162,59 +274,96 @@ export function renderAuthView() {
     submitBtn.textContent = state.superAdmin ? "최고 관리자 로그인" : "최고 관리자 등록 및 시작";
     submitBtn.className = "btn btn-admin btn-block";
   } else if (isInstPick) {
-    submitBtn.textContent = isSignup ? "강사 등록 및 레슨실 개설" : "강사 로그인";
+    submitBtn.textContent = isSignup ? "강사 등록 완료" : "강사 로그인";
     submitBtn.className = "btn btn-indigo btn-block";
   } else {
-    submitBtn.textContent = isSignup ? "수강생 회원가입 및 입장" : "수강생 로그인";
+    submitBtn.textContent = isSignup ? "수강생 등록 및 입장" : "수강생 로그인";
     submitBtn.className = "btn btn-primary btn-block";
   }
-
-  document.getElementById("authFooterHint").textContent =
-    `전체 등록 현황: 강사 ${state.coaches.length}명 · 운영 레슨 ${state.lessons.length}개`;
 }
 
 export function bindAuthEvents() {
-  document.getElementById("pickStudentBtn").onclick = () => {
-    state.authRole = "student";
+  // Step 1: Gate buttons
+  document.getElementById("gateCoachBtn").onclick = () => {
+    state.authRole = "instructor";
+    state.authStep = "action";
     renderAuthView();
   };
-  document.getElementById("pickInstructorBtn").onclick = () => {
-    state.authRole = "instructor";
+  document.getElementById("gateStudentBtn").onclick = () => {
+    state.authRole = "student";
+    state.authStep = "action";
     renderAuthView();
   };
   document.getElementById("pickAdminBtn").onclick = () => {
     state.authRole = "superadmin";
+    state.authStep = "form";
     if (state.superAdmin?.email) {
       document.getElementById("authEmailInput").value = state.superAdmin.email;
     }
     renderAuthView();
   };
-  document.getElementById("authTabLogin").onclick = () => {
-    state.authMode = "login";
+
+  // Step 2: Action choice buttons
+  document.getElementById("authBackToGateBtn").onclick = () => {
+    state.authStep = "gate";
     renderAuthView();
   };
-  document.getElementById("authTabSignup").onclick = () => {
+  document.getElementById("chooseLoginBtn").onclick = () => {
+    state.authMode = "login";
+    state.authStep = "form";
+    renderAuthView();
+  };
+  document.getElementById("chooseSignupBtn").onclick = () => {
     state.authMode = "signup";
+    state.authStep = "form";
     renderAuthView();
   };
 
+  // Step 3: Form navigation
+  document.getElementById("authBackFromFormBtn").onclick = () => {
+    state.authStep = state.authRole === "superadmin" ? "gate" : "action";
+    renderAuthView();
+  };
+  document.getElementById("authQuickSwitchModeBtn").onclick = () => {
+    state.authMode = state.authMode === "login" ? "signup" : "login";
+    renderAuthView();
+  };
+
+  // Step 4: Instructor Post-Login Hub buttons
+  document.getElementById("hubLessonSelect").onchange = (e) => {
+    selectLesson(e.target.value);
+  };
+  document.getElementById("goCoachScreenBtn").onclick = () => {
+    const selId = document.getElementById("hubLessonSelect").value || state.currentLessonId;
+    enterCoachWorkspace("schedule", selId);
+  };
+  document.getElementById("hubGoStudentsBtn").onclick = () => {
+    const selId = document.getElementById("hubLessonSelect").value || state.currentLessonId;
+    enterCoachWorkspace("students", selId);
+  };
+  document.getElementById("hubGoCalendarBtn").onclick = () => {
+    const selId = document.getElementById("hubLessonSelect").value || state.currentLessonId;
+    enterCoachWorkspace("calendar", selId);
+  };
+  document.getElementById("hubLogoutBtn").onclick = async () => {
+    await logoutUser();
+  };
+
+  // Form pickers
   document.getElementById("authStudentCoachSelect").onchange = (e) => {
     state.authSelectedCoachId = e.target.value;
     const cl = getCoachLessons(state.authSelectedCoachId);
     state.authSelectedLessonId = cl[0]?.id || "";
     renderAuthView();
   };
-
   document.getElementById("authLessonSelect").onchange = (e) => {
     state.authSelectedLessonId = e.target.value;
     renderAuthView();
   };
-
   document.getElementById("authCoachSelect").onchange = (e) => {
     const coach = state.coaches.find((c) => c.id === e.target.value);
     if (coach?.email) document.getElementById("authEmailInput").value = coach.email;
   };
-
   document.getElementById("authResetPasswordBtn").onclick = async () => {
     const email = document.getElementById("authEmailInput").value.trim();
     try {
@@ -224,6 +373,7 @@ export function bindAuthEvents() {
     }
   };
 
+  // Form submit
   document.getElementById("authForm").onsubmit = async (e) => {
     e.preventDefault();
     unlockAudio();
@@ -277,13 +427,12 @@ export function bindAuthEvents() {
             cycleStartDay: document.getElementById("authFirstCycleDay").value,
             password,
           });
-          toast(`${name} 강사님, 레슨실이 개설되었습니다!`, "success");
+          toast(`${fmtCoachLabel(name)}님 등록 완료! 아래 [강사 화면 바로가기]를 눌러 시작하세요.`, "success");
         } else {
           await loginCoach({ email, password });
-          toast(`${state.currentUser?.name || ""} 강사님 환영합니다!`, "success");
+          toast(`${fmtCoachLabel(state.currentUser?.name)}님 로그인 완료!`, "success");
         }
       } else {
-        // Student Name + PIN
         const name = document.getElementById("authNameInput").value.trim();
         const pin = document.getElementById("authPinInput").value.replace(/\D/g, "");
         if (!name) {
@@ -314,7 +463,7 @@ export function bindAuthEvents() {
             level: document.getElementById("authStudLevelInput").value.trim(),
             pin,
           });
-          toast(`${name}님 가입 완료! 바로 예약할 수 있습니다.`, "success");
+          toast(`${name}님 등록 완료! 수강생 화면으로 이동합니다.`, "success");
         } else {
           await loginStudent({ lessonId, name, pin });
           toast(`${name}님 환영합니다!`, "success");
@@ -322,7 +471,7 @@ export function bindAuthEvents() {
       }
       document.getElementById("authForm").reset();
     } catch (err) {
-      toast(err.message || "로그인/가입 처리 중 오류가 발생했습니다.", "error");
+      toast(err.message || "로그인/등록 처리 중 오류가 발생했습니다.", "error");
     }
   };
 }
